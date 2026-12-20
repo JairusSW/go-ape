@@ -30,9 +30,9 @@
 ## Why go-ape?
 
 * **100% Go & TinyGo compatible.** No custom libc, no CGO, and no external C toolchains — your existing `go` code and standard library *just work*.
-* **Tiny multi-platform binaries.** Optimal-DP 4-frame parallel LZMA1 + suffix-array executable delta (`EXDiff`) + ARM64/x86-64 BCJ shrinks a 5-platform Go APE (`windows/amd64`, `linux/{amd64,arm64}`, `darwin/{amd64,arm64}`) to **~1.67 MiB** for small CLIs and **~5.3 MiB** for 6 MiB HTTP servers (**smaller than a single standalone `darwin/arm64` binary**!).
-* **Zero-disk-write in-memory execution.** All platforms (Windows, macOS, Linux, FreeBSD) decode and map payloads directly into RAM with _0 bytes_ written to disk; pass `--compress zstd` for ~3× faster compressed startup or `--fast-windows` for _0.00 ms_ uncompressed Windows PE startup.
-* **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive — bundle assets with `--asset` and read them from any OS via `go-ape/zipfs`.
+* **Tiny multi-platform binaries.** I won't go into the technical details, but they can oftentimes be *smaller* than native, one-platform builds!
+* **Zero-disk-write in-memory execution.** All platforms (Windows, macOS, Linux, FreeBSD) decode and map payloads directly into RAM with _0 bytes_ written to disk!
+* **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive. This lets you bundle assets and read them from any OS via `go-ape/zipfs`.
 * **Drop-in CLI & 1-line Go API.** Swap `go build` for `go-ape build`, pack binaries from any compiler with `go-ape pack`, or embed `goape.Build(...)` in your own toolchain.
 
 ## Install
