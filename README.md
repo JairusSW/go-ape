@@ -1,9 +1,5 @@
 <p align="center">
-  <img src=".github/images/banner-side.png" alt="go-ape — Build once. Run anywhere." width="100%">
-</p>
-
-<p align="center">
-  build-once, run-anywhere actually portable executables for go
+  <img src=".github/images/readme-banner.png" alt="go-ape — Build once. Run anywhere." width="100%">
 </p>
 
 <p align="center">
