@@ -1,0 +1,49 @@
+{
+  "size": {
+    "targets": ["windows/amd64", "darwin/arm64", "darwin/amd64", "linux/amd64", "linux/arm64"],
+    "programs": [
+      {"name": "HTTP server", "native_bytes": [6686208, 6174898, 6647648, 6484128, 6029472], "ape_bytes": 5469324},
+      {"name": "Small CLI", "native_bytes": [1652224, 1571202, 1620368, 1511584, 1573024], "ape_bytes": 1710491}
+    ]
+  },
+  "startup": {
+    "programs": [
+      {"name": "Small CLI", "max_ms": 14, "max_mib": 9, "points": [
+        {"name": "native", "ms": 2.27, "bytes": 1571202, "label": "above"},
+        {"name": "zstd", "ms": 6.28, "bytes": 2275198, "label": "right"},
+        {"name": "lzma", "ms": 12.50, "bytes": 1710491, "label": "below"},
+        {"name": "gzip", "ms": 7.60, "bytes": 4439802, "label": "left"},
+        {"name": "uncompressed", "ms": 5.71, "bytes": 8011064, "label": "right"}
+      ]},
+      {"name": "HTTP server", "max_ms": 40, "max_mib": 36, "points": [
+        {"name": "native", "ms": 5.10, "bytes": 6174898, "label": "above"},
+        {"name": "zstd", "ms": 11.77, "bytes": 6958011, "label": "below"},
+        {"name": "lzma", "ms": 34.16, "bytes": 5469324, "label": "below"},
+        {"name": "gzip", "ms": 10.35, "bytes": 17484719, "label": "below"},
+        {"name": "uncompressed", "ms": 9.95, "bytes": 32102991, "label": "above"}
+      ]}
+    ]
+  },
+  "inside": {
+    "total_bytes": 5469324,
+    "parts": [
+      {"os": "Windows", "arch": "amd64", "bytes": 2100044},
+      {"os": "macOS", "arch": "arm64", "bytes": 1862183},
+      {"os": "macOS", "arch": "amd64", "bytes": 532899},
+      {"os": "Linux", "arch": "amd64", "bytes": 519329},
+      {"os": "Linux", "arch": "arm64", "bytes": 373759}
+    ]
+  },
+  "platforms": {
+    "arches": ["amd64", "arm64", "riscv64", "386", "arm", "ppc64le", "ppc64", "s390x", "loong64"],
+    "default": ["Windows/amd64", "macOS/amd64", "macOS/arm64", "Linux/amd64", "Linux/arm64"],
+    "supported": {
+      "Windows": ["amd64", "arm64"],
+      "macOS": ["amd64", "arm64"],
+      "Linux": ["amd64", "arm64", "riscv64", "386", "arm", "ppc64le", "ppc64", "s390x", "loong64"],
+      "FreeBSD": ["amd64", "arm64", "riscv64", "386", "arm"],
+      "OpenBSD": ["amd64", "arm64", "riscv64", "386", "arm"],
+      "NetBSD": ["amd64", "arm64", "386", "arm"]
+    }
+  }
+}

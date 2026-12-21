@@ -20,15 +20,20 @@
 
 `go-ape` compiles any Go or TinyGo program into a single [αcτµαlly pδrταblε εxεcµταblε (APE)](https://jart.dev/ape.html) `.com` binary that runs natively across Windows, macOS, Linux, FreeBSD, NetBSD, OpenBSD, and IBM PC BIOS!
 
-> [!NOTE]
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/flow-dark.svg">
+  <img src=".github/images/readme/flow-light.svg" alt="TinyGo or Go code goes into go-ape, which makes one app.com that runs on Windows, macOS, Linux and BSD" width="100%">
+</picture>
+
+
 > `go-ape` is early and moving quickly. Bug reports, platform testing, and pull requests are very welcome!
 
 ## Why go-ape?
 
-* **100% Go & TinyGo compatible.** No custom libc, no CGO, and no external C toolchains — your existing `go` code and standard library *just work*.
-* **Tiny multi-platform binaries.** I won't go into the technical details, but they can oftentimes be *smaller* than native, one-platform builds!
-* **Zero-disk-write in-memory execution.** All platforms (Windows, macOS, Linux, FreeBSD) decode and map payloads directly into RAM with _0 bytes_ written to disk!
-* **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive. This lets you bundle assets and read them from any OS via `go-ape/zipfs`.
+* **100% Go & TinyGo compatible.** Your existing `go` code and standard library *just work*!
+* **Tiny multi-platform binaries.** They can oftentimes be *smaller* than native, one-platform builds!
+* **Zero-disk-write in-memory execution.** All platforms decode and map payloads directly into RAM with _0 bytes_ written to disk!
+* **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive. This lets you bundle assets and read them from any OS.
 * **Drop-in CLI & 1-line Go API.** Swap `go build` for `go-ape build`, pack binaries from any compiler with `go-ape pack`, or embed `goape.Build(...)` in your own toolchain.
 
 ## Install
@@ -43,17 +48,148 @@ Or download a pre-built release archive (or the universal `go-ape.com` APE itsel
 
 ## Build an executable
 
-Compile any Go package into a single `.com` binary that runs natively on Windows, macOS (`arm64` & `amd64`), and Linux (`amd64` & `arm64`):
+Create a minimal Go program (`main.go`):
+
+```go
+package main
+
+import (
+	"fmt"
+	"runtime"
+)
+
+func main() {
+	fmt.Printf("hello from go-ape on %s/%s!\n", runtime.GOOS, runtime.GOARCH)
+}
+```
+
+Compile it once into a single `.com` binary that runs natively on Windows, macOS (`arm64` & `amd64`), and Linux (`amd64` & `arm64`):
 
 ```sh
-go-ape build -o myapp.com ./cmd/myapp
+go mod init example.com/hello
+go-ape build -o hello.com .
 ```
 
 Run the exact same file everywhere:
 
 ```sh
-./myapp.com
+./hello.com
+# hello from go-ape on darwin/arm64!
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/run-dark.svg">
+  <img src=".github/images/readme/run-light.svg" alt="The same hello.com prints darwin/arm64 on macOS, linux/amd64 on Linux and windows/amd64 on Windows" width="100%">
+</picture>
+
+## How it works
+
+Here's the HTTP server (`5.22 MiB`) packed for 5 platforms. The first build for Windows and for macOS is stored whole. The others are stored as differences from those, so they take up much less room.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/inside-dark.svg">
+  <img src=".github/images/readme/inside-light.svg" alt="What is inside a 5.22 MiB go-ape file: Windows amd64 2.00 MiB, macOS arm64 1.78 MiB, macOS amd64 0.51 MiB, Linux amd64 0.50 MiB, Linux arm64 0.36 MiB, plus loaders and zip data" width="100%">
+</picture>
+
+When running, the OS reads the header, selects the proper operating system and arch combo, drops that into memory, and runs it! With `--auto-assimilate` (or `--assimilate`), it extracts the underlying native executable and replaces itself, so later launches are *fully native*!
+
+<details>
+<summary><b>File layout & technical breakdown</b></summary>
+
+Inside the `5.22 MiB` (`5,469,324` bytes) 5-platform HTTP server APE (`--compress lzma`, default):
+
+| Component | Stored Size | Storage |
+| --- | ---: | --- |
+| `windows/amd64` | `2.00 MiB` (`2,100,044 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
+| `darwin/arm64` | `1.78 MiB` (`1,862,183 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
+| `darwin/amd64` | `0.51 MiB` (`532,899 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
+| `linux/amd64` | `0.50 MiB` (`519,329 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
+| `linux/arm64` | `0.36 MiB` (`373,759 B`) | Depth-1 EXDiff from `darwin/arm64` + BCJ + LZMA1 |
+| Native loaders + headers + PKZIP metadata | `~79 KiB` (`81,110 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
+
+Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
+
+1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding ~8.9 KiB LZMA (or ~37 KiB Zstd) PE64 loader decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
+2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)**: Enabled with `--bios` or `--os ...,bios`.
+3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-1l` (LZMA, `9–12 KiB` gzipped for Linux/FreeBSD, `35 KiB` universal macOS) or `.go-ape-ldr-1z` (`--compress zstd`):
+   - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) with zero payload disk writes.
+   - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
+   - **OpenBSD, NetBSD, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64`, `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
+4. **Standard PKZIP overlay & `/zip` self-FS (`peSize`..EOF)**: All payloads, `--asset` files, and `.go-ape/manifest.json` live in a standard PKZIP archive inspectable with `unzip -l`, `archive/zip`, or `zipfs.Open()`.
+
+</details>
+
+## Performance
+
+Up and to the right is better. `lzma` is the default and makes the smallest file. `zstd` is the best mix: for the HTTP server it adds 1.4 MiB and starts about three times as fast.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/startup-dark.svg">
+  <img src=".github/images/readme/startup-light.svg" alt="Startup time against file size for native, zstd, lzma, gzip and uncompressed builds. zstd sits closest to native; the numbers are in the table below." width="100%">
+</picture>
+
+<details>
+<summary><b>Benchmark numbers (size & startup)</b></summary>
+
+Measured on 5-platform Go APEs (`windows/amd64`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone native builds (cold-start payload disk writes: `0 B` across native loaders):
+
+#### Startup time & 5-platform APE size
+
+| Workload | Mode | Startup | Size |
+| --- | --- | ---: | ---: |
+| **Small CLI** | `native` (`darwin/arm64`) | `2.27 ms` | `1.50 MiB` (`1,571,202 B`) |
+| **Small CLI** | `zstd` (5 targets) | `6.28 ms` | `2.17 MiB` (`2,275,198 B`) |
+| **Small CLI** | `lzma` (5 targets, default) | `12.50 ms` | `1.63 MiB` (`1,710,491 B`) |
+| **Small CLI** | `gzip` (5 targets) | `7.60 ms` | `4.23 MiB` (`4,439,802 B`) |
+| **Small CLI** | `none` / uncompressed (5 targets) | `5.71 ms` | `7.64 MiB` (`8,011,064 B`) |
+| **HTTP server** | `native` (`darwin/arm64`) | `5.10 ms` | `5.89 MiB` (`6,174,898 B`) |
+| **HTTP server** | `zstd` (5 targets) | `11.77 ms` | `6.64 MiB` (`6,958,011 B`) |
+| **HTTP server** | `lzma` (5 targets, default) | `34.16 ms` | `5.22 MiB` (`5,469,324 B`) |
+| **HTTP server** | `gzip` (5 targets) | `10.35 ms` | `16.67 MiB` (`17,484,719 B`) |
+| **HTTP server** | `none` / uncompressed (5 targets) | `9.95 ms` | `30.62 MiB` (`32,102,991 B`) |
+
+#### Standalone native binary sizes vs. single 5-platform `lzma` APE
+
+| Workload | `windows/amd64` | `darwin/arm64` | `darwin/amd64` | `linux/amd64` | `linux/arm64` | 5-Target APE (`lzma`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Small CLI** | `1.58 MiB` | `1.50 MiB` | `1.55 MiB` | `1.44 MiB` | `1.50 MiB` | **`1.63 MiB`** |
+| **HTTP server** | `6.38 MiB` | `5.89 MiB` | `6.34 MiB` | `6.18 MiB` | `5.75 MiB` | **`5.22 MiB`** |
+
+</details>
+
+> [!NOTE]
+> Need **0.00 ms** Windows startup or zero-copy Unix `mmap`? Use `--fast-windows` or `--compress none`.
+
+## Platforms
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/platforms-dark.svg">
+  <img src=".github/images/readme/platforms-light.svg" alt="Supported platforms, listed in the table below" width="100%">
+</picture>
+
+<details>
+<summary><b>Supported OS & architecture matrix</b></summary>
+
+`go-ape` targets **Windows**, **macOS**, **Linux**, **FreeBSD**, **NetBSD**, **OpenBSD**, and **IBM PC BIOS** across `amd64`, `arm64`, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, and `loong64`.
+
+| OS \ Arch | `amd64` | `arm64` | `riscv64` | `386` | `arm` | `ppc64le` | `ppc64` | `s390x` | `loong64` |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Windows** | ✓ (default)¹ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **macOS** | ✓ (default) | ✓ (default) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Linux** | ✓ (default) | ✓ (default) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **FreeBSD** | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| **OpenBSD** | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| **NetBSD** | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
+| **IBM PC BIOS** | ✗ | ✗ | ✗ | ✓² | ✗ | ✗ | ✗ | ✗ | ✗ |
+
+Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `linux/{amd64,arm64}` (others are opt-in via `--os`, `--arch`, `--targets`, or `--bios`).  
+¹ `windows/amd64` runs natively on x64 and via Prism on ARM64 Windows (only one PE32+ image can sit at offset `0`).  
+² 16-bit x86 real-mode MBR in sector 0 (`0x55AA`).
+
+</details>
+
+<details>
+<summary><b>Pick targets, compression, assets or TinyGo</b></summary>
 
 Pick specific operating systems, architectures, compression modes, or TinyGo:
 
@@ -75,6 +211,11 @@ go-ape build --fast-windows -o app-win0ms.com .
 go-ape build --tinygo --targets darwin/arm64,darwin/amd64,linux/amd64,linux/arm64 -o app.com .
 ```
 
+</details>
+
+<details>
+<summary><b>Pack binaries from any compiler</b></summary>
+
 Pack pre-built binaries from *any* compiler (Go, TinyGo, Rust, Zig, C):
 
 ```sh
@@ -83,6 +224,11 @@ go-ape pack -o app.com \
   --linux-amd64   ./bin/app-linux-amd64 \
   --darwin-arm64  ./bin/app-darwin-arm64
 ```
+
+</details>
+
+<details>
+<summary><b>Inspect, verify, extract and set up binfmt_misc</b></summary>
 
 Inspect, verify, extract, or eliminate `/bin/sh` overhead on Linux via `binfmt_misc`:
 
@@ -95,6 +241,8 @@ go-ape install-loader
 sudo go-ape install-binfmt
 sudo go-ape uninstall-binfmt
 ```
+
+</details>
 
 ## Use go-ape from Go
 
@@ -134,52 +282,10 @@ defer zfs.Close()
 data, err := fs.ReadFile(zfs, "assets/config.json")
 ```
 
-## How it works
-
-Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
-
-1. **Native Windows PE32+ (`0x00`..`peSize`)** — Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding ~8.9 KiB LZMA (or ~37 KiB Zstd) PE64 loader decompresses and maps the Windows payload straight into RAM with zero disk writes; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for **0.00 ms** native kernel startup.
-2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)** — Enabled with `--bios` or `--os ...,bios`.
-3. **Depth-1 EXDiff + BCJ + Parallel LZMA1 / Zstd & In-memory Native Loaders (`macOS`, `Linux`, `FreeBSD`)** — `windows/amd64` and `darwin/arm64` are depth-0 roots (unpacking only themselves in 4 parallel frames); sibling targets (`linux/amd64`, `darwin/amd64`, `linux/arm64`) use max depth-1 suffix-array `EXDiff` + ARM64/x86-64 BCJ. Tiny native loaders (`9–12 KiB` gzipped for Linux/FreeBSD, `35 KiB` universal macOS) bootstrap once per host into `~/.cache/go-ape/.go-ape-ldr-1l` (or `.go-ape-ldr-1z` for `--compress zstd`):
-   - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) — zero payload disk writes and zero per-binary AMFI scans.
-   - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
-   - **OpenBSD / NetBSD / `riscv64` / `386` / `arm` / `ppc64*` / `s390x` / `loong64` / `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
-4. **Standard PKZIP overlay & `/zip` self-FS (`peSize`..EOF)** — All payloads, `--asset` files, and `.go-ape/manifest.json` live in a standard PKZIP archive inspectable with `unzip -l`, `archive/zip`, or `zipfs.Open()`.
-
-## Performance
-
-Measured on 5-platform Go APEs (`windows/amd64`, `linux/{amd64,arm64}`, `darwin/{amd64,arm64}`) against native standalone binaries:
-
-| Workload | Native `darwin/arm64` | 5-Target APE (`lzma`, default) | 5-Target APE (`zstd`) |
-| --- | --- | --- | --- |
-| **`dijkstra` (CLI) — Binary Size** | 1.50 MiB | **1.63 MiB** | 2.17 MiB |
-| **`dijkstra` — macOS M4 Max Startup (direct / `/bin/sh`)** | 3.58 ms | 10.70 ms / 14.29 ms | **4.44 ms** / **7.30 ms** |
-| **`dijkstra` — Linux 5950X Startup (direct / `binfmt_misc`)** | 1.37 ms | 16.63 ms | **6.26 ms** |
-| **`http_router_mw` (HTTP+JSON) — Binary Size** | 6.00 MiB | **5.21 MiB** *(smaller than 1 native!)* | 6.63 MiB |
-| **`http_router_mw` — macOS M4 Max Startup (direct / `/bin/sh`)** | 6.56 ms | 31.64 ms / 34.82 ms | **9.94 ms** / **13.56 ms** |
-| **`http_router_mw` — Linux 5950X Startup (direct / `binfmt_misc`)** | 3.11 ms | 52.23 ms | **17.19 ms** |
-| **Cold-Start Payload Disk Writes** | 0 B | **0 B** | **0 B** |
-
-Need **0.00 ms** Windows startup or zero-copy Unix `mmap`? Use `--fast-windows` or `--compress none`.
-
-## Platforms
-
-`go-ape` targets **Windows**, **macOS**, **Linux**, **FreeBSD**, **NetBSD**, **OpenBSD**, and **IBM PC BIOS** across `amd64`, `arm64`, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, and `loong64`.
-
-| OS \ Arch | `amd64` | `arm64` | `riscv64` | `386` | `arm` | `ppc64le` | `ppc64` | `s390x` | `loong64` |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Windows** | ✓¹ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| **macOS** | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
-| **Linux** | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **FreeBSD** | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| **OpenBSD** | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| **NetBSD** | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
-| **IBM PC BIOS** | ✗ | ✗ | ✗ | ✓² | ✗ | ✗ | ✗ | ✗ | ✗ |
-
-Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `linux/{amd64,arm64}` (others are opt-in via `--os`, `--arch`, `--targets`, or `--bios`).  
-¹ `windows/amd64` runs natively on x64 and via Prism on ARM64 Windows (only one PE32+ image can sit at offset `0`). ² 16-bit x86 real-mode MBR in sector 0 (`0x55AA`).
-
 ### Runtime flags & environment variables
+
+<details>
+<summary><b>All flags and variables</b></summary>
 
 - `./app.com --assimilate` — Atomically replaces `app.com` in-place with the host platform's native executable (ELF / Mach-O), retaining bundled assets.
 - `go-ape build --auto-assimilate` (or `go-ape pack --auto-assimilate`) — Automatically assimilates the binary in-place on its first writable Unix run for 0ms native startup thereafter; set `GOAPE_NO_ASSIMILATE=1` to opt out at runtime.
@@ -188,6 +294,8 @@ Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `li
 - `--no-loader` — Runs a native executable from the Unix cache. Use this mode for applications that restart themselves through the path returned by `os.Executable()`.
 - `--fast-windows` — Embeds the Windows PE uncompressed at offset 0 for 0.00ms native Windows startup instead of using the ~8.9 KiB self-extracting LZMA (or ~37 KiB Zstd) PE64 loader (larger file, zero Windows decompression overhead).
 - `GOAPE_CACHE_DIR` — Overrides the Unix loader/cache directory (defaults to `$XDG_CACHE_HOME/go-ape` or `$HOME/.cache/go-ape`).
+
+</details>
 
 ## Packages
 
@@ -198,7 +306,7 @@ Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `li
 
 ## Learn more
 
-> 💖 We develop `go-ape` free-of-charge. If you or your company benefits from using `go-ape` or you'd like development to continue, *please* consider sponsoring us! It'd truly mean the world
+> 💖 I develop `go-ape` free-of-charge. If you or your company benefits from using `go-ape` or you'd like development to continue, *please* consider sponsoring me! It'd truly mean the world
 
 `go-ape` is licensed under the [Mozilla Public License 2.0](LICENSE).
 See [NOTICE](NOTICE) for contributors and retained third-party attributions.
