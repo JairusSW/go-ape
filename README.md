@@ -74,7 +74,8 @@ Run the exact same file everywhere:
 
 ```sh
 ./hello.com
-# hello from go-ape on darwin/arm64!
+# or on windows,
+.\hello.com
 ```
 
 <picture>
@@ -84,11 +85,11 @@ Run the exact same file everywhere:
 
 ## How it works
 
-Here's the HTTP server (`5.22 MiB`) packed for 5 platforms. The first build for Windows and for macOS is stored whole. The others are stored as differences from those, so they take up much less room.
+Here's `hello.com` from above, all 1.64 MiB of it. The first build for Windows and for macOS is stored whole. The others are stored as differences from those, so they take up much less room.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/inside-dark.svg">
-  <img src=".github/images/readme/inside-light.svg" alt="What is inside a 5.22 MiB go-ape file: Windows amd64 2.00 MiB, macOS arm64 1.78 MiB, macOS amd64 0.51 MiB, Linux amd64 0.50 MiB, Linux arm64 0.36 MiB, plus loaders and zip data" width="100%">
+  <img src=".github/images/readme/inside-light.svg" alt="What is inside the 1.64 MiB hello.com file: Windows amd64 559 KiB, macOS arm64 502 KiB, macOS amd64 215 KiB, Linux amd64 187 KiB, Linux arm64 134 KiB, plus loaders and zip data" width="100%">
 </picture>
 
 When running, the OS reads the header, selects the proper operating system and arch combo, drops that into memory, and runs it! With `--auto-assimilate` (or `--assimilate`), it extracts the underlying native executable and replaces itself, so later launches are *fully native*!
@@ -96,16 +97,16 @@ When running, the OS reads the header, selects the proper operating system and a
 <details>
 <summary><b>File layout & technical breakdown</b></summary>
 
-Inside the `5.22 MiB` (`5,469,324` bytes) 5-platform HTTP server APE (`--compress lzma`, default):
+Inside the `1.64 MiB` (`1,716,679` bytes) 5-platform `hello.com` APE (`--compress lzma`, default):
 
 | Component | Stored Size | Storage |
 | --- | ---: | --- |
-| `windows/amd64` | `2.00 MiB` (`2,100,044 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
-| `darwin/arm64` | `1.78 MiB` (`1,862,183 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
-| `darwin/amd64` | `0.51 MiB` (`532,899 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
-| `linux/amd64` | `0.50 MiB` (`519,329 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
-| `linux/arm64` | `0.36 MiB` (`373,759 B`) | Depth-1 EXDiff from `darwin/arm64` + BCJ + LZMA1 |
-| Native loaders + headers + PKZIP metadata | `~79 KiB` (`81,110 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
+| `windows/amd64` | `559 KiB` (`572,456 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
+| `darwin/arm64` | `502 KiB` (`514,043 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
+| `darwin/amd64` | `215 KiB` (`220,271 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
+| `linux/amd64` | `187 KiB` (`191,695 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
+| `linux/arm64` | `134 KiB` (`137,113 B`) | Depth-1 EXDiff from `darwin/arm64` + BCJ + LZMA1 |
+| Native loaders + headers + PKZIP metadata | `~79 KiB` (`81,101 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
 
 Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
 

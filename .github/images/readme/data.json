@@ -25,13 +25,13 @@
     ]
   },
   "inside": {
-    "total_bytes": 5469324,
+    "total_bytes": 1716679,
     "parts": [
-      {"os": "Windows", "arch": "amd64", "bytes": 2100044},
-      {"os": "macOS", "arch": "arm64", "bytes": 1862183},
-      {"os": "macOS", "arch": "amd64", "bytes": 532899},
-      {"os": "Linux", "arch": "amd64", "bytes": 519329},
-      {"os": "Linux", "arch": "arm64", "bytes": 373759}
+      {"os": "Windows", "arch": "amd64", "bytes": 572456},
+      {"os": "macOS", "arch": "arm64", "bytes": 514043},
+      {"os": "macOS", "arch": "amd64", "bytes": 220271},
+      {"os": "Linux", "arch": "amd64", "bytes": 191695},
+      {"os": "Linux", "arch": "arm64", "bytes": 137113}
     ]
   },
   "platforms": {

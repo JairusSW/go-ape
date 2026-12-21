@@ -315,8 +315,11 @@ def inside(name, t):
         w = p['bytes'] * scale
         s += f'<rect x="{x:.1f}" y="34" width="{w:.1f}" height="64" rx="4" fill="{t[p["os"]]}"/>'
         s += text(x + w / 2, 74, p['arch'], ink, 18 if w > 100 else 16, 'middle', 600, True)
-        mib = p['bytes'] / MIB
-        s += text(x + w / 2, 124, f'{mib:.2f} MiB' if w > 90 else f'{mib:.2f}', t['dim'], 16, 'middle')
+        if p['bytes'] >= MIB:
+            lbl = f'{p["bytes"] / MIB:.2f} MiB' if w > 90 else f'{p["bytes"] / MIB:.2f}'
+        else:
+            lbl = f'{p["bytes"] / 1024:.0f} KiB' if w > 64 else f'{p["bytes"] / 1024:.0f}K'
+        s += text(x + w / 2, 124, lbl, t['dim'], 16, 'middle')
         x += w + 2
     s += f'<rect x="{x:.1f}" y="34" width="{tail}" height="64" rx="4" fill="{t["native"]}"/>'
     # OS names sit over the first block of each OS
@@ -327,8 +330,9 @@ def inside(name, t):
             seen.add(p['os'])
         x += p['bytes'] * scale + 2
     s += text(W, 22, 'loaders + zip', t['dim'], 16, 'end')
+    fmt_part = lambda b: f'{b / MIB:.2f} MiB' if b >= MIB else f'{b / 1024:.0f} KiB'
     save(name, 134, f'What is inside a {d["total_bytes"] / MIB:.2f} MiB go-ape file: ' + ', '.join(
-        f'{p["os"]} {p["arch"]} {p["bytes"] / MIB:.2f} MiB' for p in d['parts']) + f', loaders and zip {rest / 1024:.0f} KiB', s)
+        f'{p["os"]} {p["arch"]} {fmt_part(p["bytes"])}' for p in d['parts']) + f', loaders and zip {rest / 1024:.0f} KiB', s)
 
 
 def platforms(name, t):
