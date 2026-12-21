@@ -2,7 +2,7 @@
 """Draws the README graphics from data.json. Run: python3 build.py (no dependencies)."""
 import json, os
 from html import escape
-from monkeys import PAL, banana, base, cells, layer, mirror, shout, smile
+from monkeys import PAL, banana, head, base, cells, layer, mirror, shout, smile
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 D = json.load(open('data.json'))
@@ -78,8 +78,9 @@ def word(s, fill):
     return pixels(c), x - 1
 
 
-def anim(attr, frames, kind='', mode='linear', ease=False):
+def anim(attr, frames, kind='', mode='linear', ease=False, loop=None):
     """Looping keyframes [(seconds, value), ...]. kind is a transform type such as 'scale'."""
+    LOOP = loop or globals()['LOOP']
     frames = ([(0, frames[0][1])] if frames[0][0] else []) + frames
     if mode == 'linear' and frames[-1][0] < LOOP:
         frames = frames + [(LOOP, frames[-1][1])]
@@ -404,6 +405,54 @@ def run(name, t):
          f'<g id="app" shape-rendering="crispEdges">{pixels(cells(FILE))}</g>')
 
 
+def banner():
+    """The README banner: the monkey peeks in from the right, blinks, and the title hops when it arrives."""
+    G = json.load(open('glyphs.json'))
+    loop, crisp = 7, ' shape-rendering="crispEdges"'
+    a = lambda *x, **k: anim(*x, loop=loop, **k)
+
+    def type_(txt, x, base, size, fill, track=0, hop=None):
+        k, out = size / G['upm'], ''
+        for i, (ch, adv) in enumerate(zip(txt, G['runs'][txt])):  # advances shaped with HarfBuzz, so kerning matches the browser
+            g = G['glyphs'][ch]
+            if g['d']:
+                glyph = f'<path transform="translate({x:.2f} {base:.2f}) scale({k:.5f} {-k:.5f})" d="{g["d"]}"/>'
+                if hop is not None:
+                    t0, up = hop + i * .07, 26 if ch == '!' else 14
+                    glyph = (f'<g>{a("transform", [(t0, "0 0"), (t0 + .14, f"0 {-up}"), (t0 + .3, "0 0"), (t0 + .38, "0 -3"), (t0 + .45, "0 0")], "translate")}'
+                             f'{glyph}</g>')
+                out += glyph
+            x += adv * k + track
+        return f'<g fill="{fill}">{out}</g>'
+
+    still, live = head(), {}
+    shut = dict(still)
+    for x in (11, 20):
+        shut[x, 18] = 'L'
+        shut.update({(x + d, 19): 'K' for d in (-1, 0, 1)})
+    defs = f'<g id="h-open"{crisp}>{pixels(still)}</g><g id="h-shut"{crisp}>{pixels(shut)}</g>'
+    defs += '<clipPath id="card"><rect width="1280" height="240" rx="20"/></clipPath>'
+    face = [(0, 'open'), (1.9, 'shut'), (2.05, 'open'), (3.9, 'shut'), (4.05, 'open'), (4.25, 'shut'), (4.4, 'open')]
+    put = lambda body: f'<g transform="translate(1224 120) rotate(-90) translate(-112 -112) scale(7)">{body}</g>'
+    eyes = ''.join(f'<g opacity="{int(f == "open")}"><use href="#h-{f}"/>{a("opacity", [(t, int(g == f)) for t, g in face], mode="discrete")}</g>'
+                   for f in ('open', 'shut'))
+    peek = [(0, '180 0'), (.35, '180 0'), (.75, '-14 0'), (.9, '5 0'), (1.02, '0 0'), (5.3, '0 0'), (5.45, '-8 0'), (5.75, '180 0')]
+    tilt = [(0, '0 1224 120'), (2.5, '0 1224 120'), (2.75, '-7 1224 120'), (3.3, '-7 1224 120'), (3.5, '4 1224 120'), (3.7, '0 1224 120')]
+    title = lambda hop: type_('go-ape!', 60, 131.7, 124, '#1a0e08', -1.24, hop)
+    sub = type_('build-once, run-anywhere actually portable executables for go', 67, 189.4, 31, '#174f61')
+    body = '<g clip-path="url(#card)"><rect width="1280" height="240" fill="#8fd8ec"/>' + sub
+    body += f'<g class="still">{title(None)}{put("<use href=\"#h-open\"/>")}</g>'
+    body += (f'<g class="fly">{title(.75)}<g>{a("transform", peek, "translate", ease=True)}'
+             f'<g>{a("transform", tilt, "rotate", ease=True)}{put(eyes)}</g></g></g></g>')
+    open('banner.svg', 'w').write(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 240" width="1280" height="240" role="img" '
+        'aria-label="go-ape! build-once, run-anywhere actually portable executables for go">'
+        '<title>go-ape! build-once, run-anywhere actually portable executables for go</title>'
+        '<style>.still{display:none}@media(prefers-reduced-motion:reduce){.fly{display:none}.still{display:inline}}</style>'
+        f'<defs>{defs}</defs>{body}</svg>\n')
+
+
 for theme, t in THEMES.items():
     for fn in (flow, size, startup, inside, platforms, run):
         fn(f'{fn.__name__}-{theme}', t)
+banner()

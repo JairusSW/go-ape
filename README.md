@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/images/readme-banner.png" alt="go-ape — Build once. Run anywhere." width="100%">
+  <img src=".github/images/readme/banner.svg" alt="go-ape! build-once, run-anywhere actually portable executables for go" width="100%">
 </p>
 
 <p align="center">
