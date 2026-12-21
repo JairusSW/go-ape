@@ -20,14 +20,6 @@
 
 `go-ape` compiles any Go or TinyGo program into a single [αcτµαlly pδrταblε εxεcµταblε (APE)](https://jart.dev/ape.html) `.com` binary that runs natively across Windows, macOS, Linux, FreeBSD, NetBSD, OpenBSD, and IBM PC BIOS!
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/flow-dark.svg">
-  <img src=".github/images/readme/flow-light.svg" alt="TinyGo or Go code goes into go-ape, which makes one app.com that runs on Windows, macOS, Linux and BSD" width="100%">
-</picture>
-
-
-> `go-ape` is early and moving quickly. Bug reports, platform testing, and pull requests are very welcome!
-
 ## Why go-ape?
 
 * **100% Go & TinyGo compatible.** Your existing `go` code and standard library *just work*!
@@ -35,6 +27,13 @@
 * **Zero-disk-write in-memory execution.** All platforms decode and map payloads directly into RAM with _0 bytes_ written to disk!
 * **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive. This lets you bundle assets and read them from any OS.
 * **Drop-in CLI & 1-line Go API.** Swap `go build` for `go-ape build`, pack binaries from any compiler with `go-ape pack`, or embed `goape.Build(...)` in your own toolchain.
+
+> `go-ape` is early and moving quickly. Bug reports, platform testing, and pull requests are very welcome!
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/flow-dark.svg">
+  <img src=".github/images/readme/flow-light.svg" alt="TinyGo or Go code goes into go-ape, which makes one app.com that runs on Windows, macOS, Linux and BSD" width="100%">
+</picture>
 
 ## Install
 
