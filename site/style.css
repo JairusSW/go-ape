@@ -1,0 +1,112 @@
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("fonts/pixelify-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+
+:root {
+  --sky: #8fd8ec;
+  --sky-ink: #174f61;
+  --fur: #cb773b;
+  --banana: #ffd84a;
+  --outline: #1a0e08;
+  --bg: #ffffff;
+  --ink: #1f2328;
+  --dim: #59636e;
+  --line: #d1d9e0;
+  --soft: #f6f8fa;
+  --link: #0e6a83;
+  --pixel: "Pixelify Sans", ui-monospace, monospace;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --ink: #f0f6fc;
+    --dim: #9198a1;
+    --line: #3d444d;
+    --soft: #151b23;
+    --link: #8fd8ec;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; overflow-x: hidden; background: var(--bg); color: var(--ink); font: 18px/1.6 var(--sans); }
+a { color: var(--link); }
+code { font: .88em var(--mono); background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: .1em .35em; }
+img { max-width: 100%; height: auto; display: block; }
+.wrap { width: min(920px, 100% - 40px); margin-inline: auto; }
+
+/* Hero: the banner, grown into a page header */
+.hero { position: relative; overflow: hidden; background: var(--sky); color: var(--outline); padding-bottom: 72px; }
+.nav { display: flex; align-items: center; justify-content: space-between; padding-block: 20px; position: relative; z-index: 1; }
+.brand { display: flex; gap: 10px; align-items: center; font: 500 26px var(--pixel); color: var(--outline); text-decoration: none; }
+.links { display: flex; gap: 22px; font: 500 20px var(--pixel); }
+.links a { color: var(--sky-ink); text-decoration: none; }
+.links a:hover { color: var(--outline); }
+.hero-body { position: relative; z-index: 1; padding-top: 40px; }
+h1 { font: 500 clamp(84px, 17vw, 180px)/.9 var(--pixel); letter-spacing: -.01em; margin: 0; }
+.tag { font: 500 clamp(17px, 2.6vw, 27px)/1.3 var(--pixel); color: var(--sky-ink); margin: 14px 0 28px; max-width: 26em; }
+.lede { font-size: 21px; max-width: 30em; margin: 0 0 26px; }
+.install { display: flex; align-items: center; max-width: 640px; background: var(--outline); border-radius: 12px; padding: 6px 6px 6px 18px; gap: 10px; }
+.install code { all: unset; flex: 1; min-width: 0; font: 15px var(--mono); color: #fff4e6; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.install button { font: 500 18px var(--pixel); background: var(--banana); color: var(--outline); border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; min-width: 84px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 0; }
+.btn { font: 500 20px var(--pixel); text-decoration: none; color: var(--outline); background: var(--fur); border: 3px solid var(--outline); border-radius: 10px; padding: 8px 18px; box-shadow: 0 4px 0 var(--outline); transition: transform .08s, box-shadow .08s; }
+.btn:hover { transform: translateY(2px); box-shadow: 0 2px 0 var(--outline); }
+.btn:active { transform: translateY(4px); box-shadow: none; }
+.btn.ghost { background: #fff4e6; }
+
+/* The monkey peeks in from the right, like on the README banner */
+.peek { position: absolute; right: -58px; top: 58%; width: 300px; transform: translateY(-50%) rotate(-90deg); image-rendering: pixelated; animation: peek 7s ease-in-out infinite; }
+@keyframes peek {
+  0%, 5% { translate: 320px 0; }
+  11% { translate: -14px 0; }
+  13% { translate: 5px 0; }
+  15%, 74% { translate: 0 0; }
+  76% { translate: -8px 0; }
+  82%, 100% { translate: 320px 0; }
+}
+@media (max-width: 760px) { .peek { width: 150px; right: -30px; top: auto; bottom: 30px; transform: rotate(-90deg); } }
+@media (prefers-reduced-motion: reduce) { .peek { animation: none; } html { scroll-behavior: auto; } }
+
+/* Sections */
+main { padding-bottom: 40px; }
+section { padding-top: 76px; }
+h2 { font: 500 clamp(34px, 5vw, 46px)/1.1 var(--pixel); margin: 0 0 10px; }
+section > p { max-width: 38em; margin: 0 0 26px; color: var(--ink); }
+section picture + p { margin-top: 18px; }
+section > p.note { font-size: 14px; color: var(--dim); margin-top: 14px; }
+section picture img { width: 100%; }
+/* The charts are drawn at 880px; on phones, scroll them sideways rather than shrink the text away */
+@media (max-width: 700px) {
+  section picture { display: block; overflow-x: auto; margin-inline: -20px; padding-inline: 20px; scrollbar-width: thin; }
+  section picture img { width: 640px; max-width: none; }
+  .links a:not(:last-child) { display: none; }
+  .install code { font-size: 13px; }
+  body { font-size: 17px; }
+}
+
+.term { background: #151b23; border-radius: 14px; overflow: hidden; max-width: 880px; }
+.term .bar { display: flex; gap: 8px; padding: 14px 18px 0; }
+.term .bar i { width: 10px; height: 10px; background: var(--fur); }
+.term .bar i:nth-child(2) { background: var(--banana); }
+.term .bar i:nth-child(3) { background: var(--sky); }
+.term pre { margin: 0; padding: 16px 22px 22px; font: 17px/1.7 var(--mono); color: #f0f6fc; overflow-x: auto; tab-size: 4; }
+.term .dim { color: var(--sky); }
+.term s { color: #9198a1; text-decoration-color: #f0857a; text-decoration-thickness: 2px; }
+.term b { color: var(--banana); font-weight: 600; }
+.term .k { color: #f0857a; }
+.term .s { color: #a5d6ff; }
+
+.foot { background: var(--sky); color: var(--outline); padding: 64px 0 40px; margin-top: 80px; }
+.foot h2 { font-size: clamp(48px, 8vw, 72px); }
+.foot p { max-width: 34em; }
+.foot a:not(.btn) { color: var(--sky-ink); }
+.foot .small { font-size: 15px; margin-top: 40px; color: var(--sky-ink); }
+
+/* Pixelify Sans joins "fi" into a ligature that reads oddly; this comes last because the font shorthand resets it */
+h1, h2, .brand, .links, .tag, .btn, button { font-variant-ligatures: none !important; }

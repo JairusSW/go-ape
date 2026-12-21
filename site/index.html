@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>go-ape: build once, run anywhere</title>
+<meta name="description" content="go-ape turns any Go or TinyGo program into one file that runs on Windows, macOS, Linux and BSD.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#8fd8ec">
+<link rel="canonical" href="https://go-ape.jairus.dev/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://go-ape.jairus.dev/">
+<meta property="og:title" content="go-ape: build once, run anywhere">
+<meta property="og:description" content="Turn any Go or TinyGo program into one file that runs on Windows, macOS, Linux and BSD.">
+<meta property="og:image" content="https://go-ape.jairus.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" href="fonts/pixelify-sans-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <nav class="wrap nav">
+    <a class="brand" href="#"><img src="favicon.svg" alt="" width="32" height="32">go-ape</a>
+    <span class="links">
+      <a href="#how">how</a>
+      <a href="#speed">speed</a>
+      <a href="#platforms">platforms</a>
+      <a href="https://github.com/JairusSW/go-ape">github</a>
+    </span>
+  </nav>
+
+  <div class="wrap hero-body">
+    <h1>go-ape!</h1>
+    <p class="tag">build-once, run-anywhere actually portable executables for go</p>
+    <p class="lede">Turn any Go or TinyGo program into <b>one file</b> that runs on Windows, macOS, Linux and BSD.</p>
+
+    <div class="install">
+      <code id="install">go install github.com/JairusSW/go-ape/cmd/go-ape@latest</code>
+      <button type="button" data-copy="install" aria-label="Copy install command">copy</button>
+    </div>
+    <p class="cta">
+      <a class="btn" href="https://github.com/JairusSW/go-ape">Star on GitHub</a>
+      <a class="btn ghost" href="https://github.com/JairusSW/go-ape/releases">Download a release</a>
+    </p>
+  </div>
+  <img class="peek" src="favicon.svg" alt="" width="224" height="224">
+</header>
+
+<main>
+
+<section class="wrap" id="how">
+  <h2>Go in, one file out</h2>
+  <p>Hand go-ape your program. It builds it for every platform and packs them all into a single <code>.com</code> file.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/flow-dark.svg">
+    <img src="img/flow-light.svg" alt="TinyGo or Go code goes into go-ape, which makes one app.com that runs on Windows, macOS, Linux and BSD" width="880" height="332">
+  </picture>
+</section>
+
+<section class="wrap">
+  <h2>Swap one word</h2>
+  <p>Your code doesn't change. Neither does your build, mostly.</p>
+  <div class="term" role="img" aria-label="go build becomes go-ape build">
+    <div class="bar"><i></i><i></i><i></i></div>
+    <pre><span class="dim">$</span> <s>go build -o app .</s>
+<span class="dim">$</span> <b>go-ape</b> build -o app.com .</pre>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Same file, every machine</h2>
+  <p>Copy <code>app.com</code> anywhere and run it. It works out where it is and starts the right build. There's no runtime to install.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/run-dark.svg">
+    <img src="img/run-light.svg" alt="The same hello.com prints darwin/arm64 on macOS, linux/amd64 on Linux and windows/amd64 on Windows" width="880" height="244">
+  </picture>
+</section>
+
+<section class="wrap">
+  <h2>Smaller than you'd think</h2>
+  <p>Five platforms in one file usually take far less room than five separate builds. Sometimes less than just one.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/size-dark.svg">
+    <img src="img/size-light.svg" alt="HTTP server: 30.5 MiB as 5 normal builds, 5.2 MiB as one go-ape file. Small CLI: 7.6 MiB as 5 normal builds, 1.6 MiB as one go-ape file." width="880" height="242">
+  </picture>
+  <p class="note">Windows, macOS and Linux builds with symbols stripped. Normal builds are uncompressed; the go-ape file uses its default <code>lzma</code> compression.</p>
+</section>
+
+<section class="wrap">
+  <h2>What's inside</h2>
+  <p>Windows and macOS are stored whole. The rest are stored as differences from those, so each extra platform costs very little.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/inside-dark.svg">
+    <img src="img/inside-light.svg" alt="What is inside the 1.64 MiB hello.com file: one block per platform, plus loaders and zip data" width="880" height="134">
+  </picture>
+  <p>It's also a zip file. Bundle assets in with <code>--asset</code> and read them back from any OS.</p>
+</section>
+
+<section class="wrap" id="speed">
+  <h2>Pick your trade-off</h2>
+  <p>Up and to the right is better. <code>lzma</code>, the default, makes the smallest file. <code>zstd</code> starts about three times as fast for a little more size.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/startup-dark.svg">
+    <img src="img/startup-light.svg" alt="Startup time against file size for native, zstd, lzma, gzip and uncompressed builds. zstd sits closest to native." width="880" height="490">
+  </picture>
+  <p class="note">Startup on an M4 Max, launched from the shell, median of 300 runs after the first launch. The native build covers one platform; each go-ape file covers five.</p>
+</section>
+
+<section class="wrap" id="platforms">
+  <h2>Runs on</h2>
+  <p>The highlighted five are built by default. Add the rest with <code>--os</code> and <code>--arch</code>.</p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="img/platforms-dark.svg">
+    <img src="img/platforms-light.svg" alt="Supported platforms: Windows, macOS, Linux, FreeBSD, OpenBSD and NetBSD across up to nine architectures" width="880" height="354">
+  </picture>
+</section>
+
+<section class="wrap">
+  <h2>Or call it from Go</h2>
+  <p>Build APEs from your own tools in one call.</p>
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i></div>
+<pre><span class="k">import</span> goape <span class="s">"github.com/JairusSW/go-ape"</span>
+
+res, err := goape.Build(ctx, <span class="s">"./cmd/myapp"</span>, <span class="s">"myapp.com"</span>,
+	goape.WithOS(<span class="s">"windows,darwin,linux,freebsd"</span>),
+	goape.WithArch(<span class="s">"amd64,arm64"</span>),
+)</pre>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <h2>Go ape.</h2>
+    <p>Free and open source under MPL-2.0. If it saves you time, a star or a sponsor keeps it going.</p>
+    <p class="cta">
+      <a class="btn" href="https://github.com/JairusSW/go-ape">GitHub</a>
+      <a class="btn ghost" href="https://github.com/sponsors/JairusSW">Sponsor</a>
+    </p>
+    <p class="small">Made by <a href="https://jairus.dev">Jairus</a>. Built on the <a href="https://jart.dev/ape.html">αcτµαlly pδrταblε εxεcµταblε</a> format.</p>
+  </div>
+</footer>
+
+<script>
+for (const b of document.querySelectorAll('[data-copy]')) {
+  b.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
+      b.textContent = 'copied!';
+    } catch { b.textContent = 'press ⌘C'; }
+    setTimeout(() => { b.textContent = 'copy'; }, 1600);
+  });
+}
+</script>
+</body>
+</html>
