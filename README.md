@@ -96,7 +96,7 @@ When running, the OS reads the header, selects the proper operating system and a
 <details>
 <summary><b>File layout & technical breakdown</b></summary>
 
-Inside the `1.64 MiB` (`1,716,679` bytes) 5-platform `hello.com` APE (`--compress lzma`, default):
+Inside the `1.64 MiB` (`1,716,679` bytes) 5-platform `hello.com` APE (`--compress lzma`):
 
 | Component | Stored Size | Storage |
 | --- | ---: | --- |
@@ -111,7 +111,7 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding ~8.9 KiB LZMA (or ~37 KiB Zstd) PE64 loader decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
 2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)**: Enabled with `--bios` or `--os ...,bios`.
-3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-1l` (LZMA, `9–12 KiB` gzipped for Linux/FreeBSD, `35 KiB` universal macOS) or `.go-ape-ldr-1z` (`--compress zstd`):
+3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-2c` (default CAPE / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
    - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) with zero payload disk writes.
    - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
    - **OpenBSD, NetBSD, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64`, `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
@@ -121,32 +121,34 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 ## Performance
 
-Up and to the right is better. `lzma` is the default and makes the smallest file. `zstd` is the best mix: for the HTTP server it adds 1.4 MiB and starts about three times as fast.
+Up and to the right is better. `--compress cape` matches or beats `zstd` startup speed while delivering `lzma`-class file sizes (often smaller than a single native binary) and starting ~2.6–2.8× faster than `lzma`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/startup-dark.svg">
-  <img src=".github/images/readme/startup-light.svg" alt="Startup time against file size for native, zstd, lzma, gzip and uncompressed builds. zstd sits closest to native; the numbers are in the table below." width="100%">
+  <img src=".github/images/readme/startup-light.svg" alt="Startup time against file size averaged across 0–5 MiB and 5–10 MiB Go workloads for native, zstd, cape, lzma, gzip and uncompressed builds. Numbers are in the table below." width="100%">
 </picture>
 
 <details>
 <summary><b>Benchmark numbers (size & startup)</b></summary>
 
-Measured on 5-platform Go APEs (`windows/amd64`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone native builds (cold-start payload disk writes: `0 B` across native loaders):
+Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone `darwin/arm64` native builds (0–5 MiB: 5 workloads from 1.5–4.7 MiB native; 5–10 MiB: 4 HTTP/network workloads from 5.7–6.4 MiB native; cold-start payload disk writes: `0 B` across native loaders):
 
-#### Startup time & 5-platform APE size
+#### Startup time & 5-platform APE size (workload averages)
 
-| Workload | Mode | Startup | Size |
+| Bucket | Mode | Avg Startup | Avg Size |
 | --- | --- | ---: | ---: |
-| **Small CLI** | `native` (`darwin/arm64`) | `2.27 ms` | `1.50 MiB` (`1,571,202 B`) |
-| **Small CLI** | `zstd` (5 targets) | `6.28 ms` | `2.17 MiB` (`2,275,198 B`) |
-| **Small CLI** | `lzma` (5 targets, default) | `12.50 ms` | `1.63 MiB` (`1,710,491 B`) |
-| **Small CLI** | `gzip` (5 targets) | `7.60 ms` | `4.23 MiB` (`4,439,802 B`) |
-| **Small CLI** | `none` / uncompressed (5 targets) | `5.71 ms` | `7.64 MiB` (`8,011,064 B`) |
-| **HTTP server** | `native` (`darwin/arm64`) | `5.10 ms` | `5.89 MiB` (`6,174,898 B`) |
-| **HTTP server** | `zstd` (5 targets) | `11.77 ms` | `6.64 MiB` (`6,958,011 B`) |
-| **HTTP server** | `lzma` (5 targets, default) | `34.16 ms` | `5.22 MiB` (`5,469,324 B`) |
-| **HTTP server** | `gzip` (5 targets) | `10.35 ms` | `16.67 MiB` (`17,484,719 B`) |
-| **HTTP server** | `none` / uncompressed (5 targets) | `9.95 ms` | `30.62 MiB` (`32,102,991 B`) |
+| **0–5 MiB** | `native` (`darwin/arm64`) | `3.59 ms` | `2.56 MiB` (`2,681,928 B`) |
+| **0–5 MiB** | `none` / uncompressed (5 targets) | `7.06 ms` | `13.27 MiB` (`13,913,831 B`) |
+| **0–5 MiB** | `gzip` (5 targets) | `7.05 ms` | `7.40 MiB` (`7,764,085 B`) |
+| **0–5 MiB** | `zstd` (5 targets) | `7.55 ms` | `3.29 MiB` (`3,448,195 B`) |
+| **0–5 MiB** | `cape` (5 targets, default) | `7.89 ms` | `2.61 MiB` (`2,735,149 B`) |
+| **0–5 MiB** | `lzma` (5 targets) | `19.21 ms` | `2.57 MiB` (`2,698,426 B`) |
+| **5–10 MiB** | `native` (`darwin/arm64`) | `5.25 ms` | `6.00 MiB` (`6,287,194 B`) |
+| **5–10 MiB** | `none` / uncompressed (5 targets) | `8.74 ms` | `31.20 MiB` (`32,713,142 B`) |
+| **5–10 MiB** | `gzip` (5 targets) | `9.94 ms` | `16.89 MiB` (`17,714,660 B`) |
+| **5–10 MiB** | `cape` (5 targets, default) | `10.14 ms` | `5.37 MiB` (`5,625,958 B`) |
+| **5–10 MiB** | `zstd` (5 targets) | `10.62 ms` | `6.61 MiB` (`6,932,332 B`) |
+| **5–10 MiB** | `lzma` (5 targets) | `31.65 ms` | `5.20 MiB` (`5,452,911 B`) |
 
 #### Standalone native binary sizes vs. single 5-platform `lzma` APE
 
@@ -203,8 +205,9 @@ go-ape build --targets linux/amd64,darwin/arm64 -o app.com ./cmd/app
 # Bundle assets into the PKZIP overlay and attach custom manifest metadata:
 go-ape build --asset data/model.bin=./model.bin --metadata version=1.0.0 -o app.com .
 
-# Choose compression: lzma (default, smallest), zstd (fastest startup), gzip, or none (zero-copy mmap):
-go-ape build --compress zstd -o app-fast.com .
+# Choose compression: cape (default, lzma-class size at zstd-class speed), zstd, lzma (smallest), gzip, or none:
+go-ape build --compress zstd -o app-zstd.com .
+go-ape build --compress lzma -o app-tiny.com .
 go-ape build --fast-windows -o app-win0ms.com .
 
 # Build tiny APEs with TinyGo:

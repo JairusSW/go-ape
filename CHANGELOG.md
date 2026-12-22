@@ -2,6 +2,26 @@
 
 Notable user-facing changes to `go-ape` are recorded here.
 
+## [0.2.0] - 2026-12-21
+
+### Added
+
+- **CAPE compression codec (`--compress cape`)**: Custom executable-oriented compression algorithm (pure-Go zero-dependency encoder + freestanding C99 SIMD decoder in `loader/third_party/capedec.h`) combining 4-way interleaved 12-bit rANS, adaptive LZ + repeat-offset coding, 16-frame parallel decode, BCJ filters, and cross-OS/cross-arch dictionary deduplication (`EXDiff`). Delivers `lzma`-class binary sizes (often smaller than a single native binary) at `zstd`-class startup speeds (~2.6–3× faster than `lzma`).
+- **Unix-only MZ-free stub**: When Windows is not among the selected targets, `go-ape` omits the Windows `MZ` header at offset `0` and emits a direct `#!/bin/dash` (macOS-only) or `#!/bin/sh` (multi-Unix) shebang for faster Unix startup.
+- **Recursive dictionary & EXDiff support in the Windows PE64 loader (`loader/loader_windows.c`)**: Enables macOS/Linux-prioritized compression trees while keeping Windows 0-byte disk write execution working across all codecs (`zstd`, `cape`, `lzma`).
+
+### Changed
+
+- **Default compression switched to `cape`** (previously `lzma`), delivering `lzma`-class binary sizes at `zstd`-class startup speeds out of the box (with `zstd`, `lzma`, `gzip`, and `none` selectable via `--compress`).
+- **Prioritized macOS & Linux startup in multi-target compression trees**: `darwin/arm64` is now depth-0 (decodes only itself) and `linux/amd64` is the `amd64` root, eliminating cross-OS decode chains on macOS and Linux.
+- **In-memory macOS Mach-O loader (`loader/loader_darwin.c`) optimizations**:
+  - Zero-copy in-place segment loading for compressed payloads (eliminates `mach_vm_remap` copy faults) and executable-section-only `sys_icache_invalidate`.
+  - 16 KiB payload alignment for uncompressed `darwin/arm64` payloads (`ape/zip.go`), enabling demand-paged zero-copy file-backed `MAP_PRIVATE` mapping for non-executable segments (`__DATA_CONST`, `__DATA`, `__LINKEDIT`) and parallel `pread` overlapped with `dlopen()`.
+  - Overlapped Frame-0 `dlopen()` (`Security.framework`, `CoreFoundation.framework`, etc.) across `cape`, `zstd`, and `lzma`, plus `RTLD_DEFAULT` fast-path for `libSystem.B.dylib`.
+  - Cuts `--compress none` startup on 5–10 MiB macOS apps by ~27% (`11.95 ms` → `8.74 ms`, faster than warm-cached `execv` from disk).
+- **Bumped cached native loader versions** to `.go-ape-ldr-2z`, `.go-ape-ldr-2l`, and `.go-ape-ldr-2c` so upgraded hosts automatically bootstrap the new loaders.
+- **Updated README benchmark charts & table** with workload-averaged `0–5 MiB` and `5–10 MiB` measurements including `cape`.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

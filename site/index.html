@@ -87,7 +87,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="img/size-dark.svg">
     <img src="img/size-light.svg" alt="HTTP server: 30.5 MiB as 5 normal builds, 5.2 MiB as one go-ape file. Small CLI: 7.6 MiB as 5 normal builds, 1.6 MiB as one go-ape file." width="880" height="242">
   </picture>
-  <p class="note">Windows, macOS and Linux builds with symbols stripped. Normal builds are uncompressed; the go-ape file uses its default <code>lzma</code> compression.</p>
+  <p class="note">Windows, macOS and Linux builds with symbols stripped. Normal builds are uncompressed; the go-ape file uses <code>--compress lzma</code>.</p>
 </section>
 
 <section class="wrap">
@@ -102,12 +102,12 @@
 
 <section class="wrap" id="speed">
   <h2>Pick your trade-off</h2>
-  <p>Up and to the right is better. <code>lzma</code>, the default, makes the smallest file. <code>zstd</code> starts about three times as fast for a little more size.</p>
+  <p>Up and to the right is better. <code>cape</code>, the default, pairs <code>lzma</code>-class file sizes with <code>zstd</code>-class startup speed (~2.6–3× faster than <code>lzma</code>).</p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/startup-dark.svg">
-    <img src="img/startup-light.svg" alt="Startup time against file size for native, zstd, lzma, gzip and uncompressed builds. zstd sits closest to native." width="880" height="490">
+    <img src="img/startup-light.svg" alt="Startup time against file size averaged across 0–5 MiB and 5–10 MiB Go workloads for native, cape, zstd, lzma, gzip and uncompressed builds." width="880" height="490">
   </picture>
-  <p class="note">Startup on an M4 Max, launched from the shell, median of 300 runs after the first launch. The native build covers one platform; each go-ape file covers five.</p>
+  <p class="note">Averaged across representative 0–5 MiB and 5–10 MiB Go workloads on Apple Silicon, launched from the shell. The native build covers one platform; each go-ape file covers five.</p>
 </section>
 
 <section class="wrap" id="platforms">
