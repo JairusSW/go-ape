@@ -56,14 +56,17 @@ type (
 	ZipFS         = zipfs.FS
 )
 
-// Payload compression modes for Unix targets.
+// Payload compression modes for APE payloads.
 const (
-	// LZMA compresses payloads with 4-frame parallel LZMA1 + EXDiff + BCJ,
-	// decompressed directly into RAM by tiny (~6-28 KiB) native loaders (default).
-	LZMA Compression = ape.CompressionLZMA
-	// Zstd compresses Unix payloads with Zstd + EXDiff + BCJ, decompressed
-	// directly into RAM by go-ape's native SIMD loaders for fastest startup.
+	// Zstd compresses payloads with Zstd + EXDiff + BCJ, decompressed
+	// directly into RAM by go-ape's native SIMD loaders (default; fast startup).
 	Zstd Compression = ape.CompressionZstd
+	// Cape compresses payloads with go-ape's custom executable-oriented CAPE
+	// (4-way rANS + LZ + EXDiff + BCJ) codec for smaller binaries than LZMA and 1+ GB/s decode.
+	Cape Compression = ape.CompressionCape
+	// LZMA compresses payloads with 4-frame parallel LZMA1 + EXDiff + BCJ,
+	// decompressed directly into RAM by tiny (~9-35 KiB) native loaders.
+	LZMA Compression = ape.CompressionLZMA
 	// Gzip compresses Unix payloads with portable gzip.
 	Gzip Compression = ape.CompressionGzip
 	// None stores raw uncompressed payloads for zero-copy demand-paged execution.

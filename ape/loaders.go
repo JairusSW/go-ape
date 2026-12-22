@@ -20,17 +20,27 @@ import (
 )
 
 // LoaderVersion identifies the on-disk cache filename (.go-ape-ldr-<version>)
-// shared across all default (LZMA / uncompressed) go-ape executables on a host.
-const LoaderVersion = "1l"
+// shared across all default (CAPE / uncompressed) go-ape executables on a host.
+const LoaderVersion = "2c"
+
+// CapeLoaderVersion identifies the on-disk cache filename for --compress=cape executables.
+const CapeLoaderVersion = LoaderVersion
 
 // ZstdLoaderVersion identifies the on-disk cache filename for --compress=zstd executables.
-const ZstdLoaderVersion = "1z"
+const ZstdLoaderVersion = "2z"
+
+// LZMALoaderVersion identifies the on-disk cache filename for --compress=lzma executables.
+const LZMALoaderVersion = "2l"
 
 func loaderVersionForComp(comp Compression) string {
-	if comp == CompressionZstd {
+	switch comp {
+	case CompressionLZMA:
+		return LZMALoaderVersion
+	case CompressionZstd:
 		return ZstdLoaderVersion
+	default:
+		return LoaderVersion
 	}
-	return LoaderVersion
 }
 
 // Embedded native fast-loaders (gzip-compressed to minimize APE overhead;
@@ -72,6 +82,24 @@ var freebsdARM64LZMALoaderGZ []byte
 //go:embed loaders/windows_amd64_lzma.bin.gz
 var windowsAMD64LZMALoaderGZ []byte
 
+//go:embed loaders/darwin_universal_cape.bin.gz
+var darwinUniversalCapeLoaderGZ []byte
+
+//go:embed loaders/linux_amd64_cape.bin.gz
+var linuxAMD64CapeLoaderGZ []byte
+
+//go:embed loaders/linux_arm64_cape.bin.gz
+var linuxARM64CapeLoaderGZ []byte
+
+//go:embed loaders/freebsd_amd64_cape.bin.gz
+var freebsdAMD64CapeLoaderGZ []byte
+
+//go:embed loaders/freebsd_arm64_cape.bin.gz
+var freebsdARM64CapeLoaderGZ []byte
+
+//go:embed loaders/windows_amd64_cape.bin.gz
+var windowsAMD64CapeLoaderGZ []byte
+
 var (
 	winLoaderOnce     sync.Once
 	winLoaderPE       []byte
@@ -79,6 +107,9 @@ var (
 	winLZMALoaderOnce sync.Once
 	winLZMALoaderPE   []byte
 	winLZMALoaderErr  error
+	winCapeLoaderOnce sync.Once
+	winCapeLoaderPE   []byte
+	winCapeLoaderErr  error
 )
 
 func gunzipBytes(gz []byte) ([]byte, error) {
@@ -93,16 +124,23 @@ func gunzipBytes(gz []byte) ([]byte, error) {
 // windowsAMD64LoaderPE returns the decompressed freestanding Windows PE64
 // self-extracting in-memory loader embedded at offset 0 of compressed APEs.
 func windowsAMD64LoaderPE(comp Compression) ([]byte, error) {
-	if comp == CompressionZstd {
+	switch comp {
+	case CompressionZstd:
 		winLoaderOnce.Do(func() {
 			winLoaderPE, winLoaderErr = gunzipBytes(windowsAMD64LoaderGZ)
 		})
 		return winLoaderPE, winLoaderErr
+	case CompressionCape:
+		winCapeLoaderOnce.Do(func() {
+			winCapeLoaderPE, winCapeLoaderErr = gunzipBytes(windowsAMD64CapeLoaderGZ)
+		})
+		return winCapeLoaderPE, winCapeLoaderErr
+	default:
+		winLZMALoaderOnce.Do(func() {
+			winLZMALoaderPE, winLZMALoaderErr = gunzipBytes(windowsAMD64LZMALoaderGZ)
+		})
+		return winLZMALoaderPE, winLZMALoaderErr
 	}
-	winLZMALoaderOnce.Do(func() {
-		winLZMALoaderPE, winLZMALoaderErr = gunzipBytes(windowsAMD64LZMALoaderGZ)
-	})
-	return winLZMALoaderPE, winLZMALoaderErr
 }
 
 type embeddedLoaderSpec struct {
@@ -111,47 +149,66 @@ type embeddedLoaderSpec struct {
 }
 
 func loaderForTargetComp(osName, arch string, comp Compression) (embeddedLoaderSpec, bool) {
-	useZstd := (comp == CompressionZstd)
 	switch osName {
 	case "darwin":
 		if arch == "arm64" || arch == "amd64" {
-			if useZstd {
+			switch comp {
+			case CompressionLZMA:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-darwin.gz", dataGZ: darwinUniversalLZMALoaderGZ}, true
+			case CompressionZstd:
 				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-darwin.gz", dataGZ: darwinUniversalLoaderGZ}, true
+			default:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-darwin.gz", dataGZ: darwinUniversalCapeLoaderGZ}, true
 			}
-			return embeddedLoaderSpec{zipPath: ".go-ape/ldr-darwin.gz", dataGZ: darwinUniversalLZMALoaderGZ}, true
 		}
 	case "linux":
 		switch arch {
 		case "amd64":
-			if useZstd {
+			switch comp {
+			case CompressionLZMA:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-amd64.gz", dataGZ: linuxAMD64LZMALoaderGZ}, true
+			case CompressionZstd:
 				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-amd64.gz", dataGZ: linuxAMD64LoaderGZ}, true
+			default:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-amd64.gz", dataGZ: linuxAMD64CapeLoaderGZ}, true
 			}
-			return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-amd64.gz", dataGZ: linuxAMD64LZMALoaderGZ}, true
 		case "arm64":
-			if useZstd {
+			switch comp {
+			case CompressionLZMA:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-arm64.gz", dataGZ: linuxARM64LZMALoaderGZ}, true
+			case CompressionZstd:
 				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-arm64.gz", dataGZ: linuxARM64LoaderGZ}, true
+			default:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-arm64.gz", dataGZ: linuxARM64CapeLoaderGZ}, true
 			}
-			return embeddedLoaderSpec{zipPath: ".go-ape/ldr-linux-arm64.gz", dataGZ: linuxARM64LZMALoaderGZ}, true
 		}
 	case "freebsd":
 		switch arch {
 		case "amd64":
-			if useZstd {
+			switch comp {
+			case CompressionLZMA:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-amd64.gz", dataGZ: freebsdAMD64LZMALoaderGZ}, true
+			case CompressionZstd:
 				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-amd64.gz", dataGZ: freebsdAMD64LoaderGZ}, true
+			default:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-amd64.gz", dataGZ: freebsdAMD64CapeLoaderGZ}, true
 			}
-			return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-amd64.gz", dataGZ: freebsdAMD64LZMALoaderGZ}, true
 		case "arm64":
-			if useZstd {
+			switch comp {
+			case CompressionLZMA:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-arm64.gz", dataGZ: freebsdARM64LZMALoaderGZ}, true
+			case CompressionZstd:
 				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-arm64.gz", dataGZ: freebsdARM64LoaderGZ}, true
+			default:
+				return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-arm64.gz", dataGZ: freebsdARM64CapeLoaderGZ}, true
 			}
-			return embeddedLoaderSpec{zipPath: ".go-ape/ldr-freebsd-arm64.gz", dataGZ: freebsdARM64LZMALoaderGZ}, true
 		}
 	}
 	return embeddedLoaderSpec{}, false
 }
 
 func loaderForTarget(osName, arch string) (embeddedLoaderSpec, bool) {
-	return loaderForTargetComp(osName, arch, CompressionLZMA)
+	return loaderForTargetComp(osName, arch, CompressionCape)
 }
 
 func hasNativeLoader(osName, arch string) bool {

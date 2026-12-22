@@ -126,7 +126,11 @@ func appendZipOverlay(buf *bytes.Buffer, baseOffset int64, prepared []preparedUn
 		localHeaderStart := buf.Len()
 		var extraField []byte
 		if !isNativeComp(p.compression) {
-			extraField = makeAlignExtra(int64(localHeaderStart), len(p.zipPath), zipPayloadAlign)
+			align := int64(zipPayloadAlign)
+			if p.compression == CompressionNone && p.os == "darwin" && p.arch == "arm64" {
+				align = 16384
+			}
+			extraField = makeAlignExtra(int64(localHeaderStart), len(p.zipPath), align)
 		}
 		fh := &zip.FileHeader{
 			Name:               p.zipPath,

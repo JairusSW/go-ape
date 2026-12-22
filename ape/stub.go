@@ -100,6 +100,8 @@ func compCode(c Compression) int {
 		return 2
 	case CompressionLZMA:
 		return 3
+	case CompressionCape:
+		return 4
 	default:
 		return 1
 	}
@@ -215,43 +217,62 @@ func unamePattern(osName, arch string, darwinRosettaFallback bool) string {
 func renderStub(cfg stubConfig) ([]byte, error) {
 	var prefixBuf bytes.Buffer
 
-	// 1. Exact 60-byte prefix (0x00..0x3B) with ZERO NUL bytes.
-	prefix := "MZqHpF='"
-	suffix := "' <<'" + cfg.heredocTag + "'\n"
-	padLen := 60 - len(prefix) - len(suffix)
-	if padLen < 0 {
-		return nil, fmt.Errorf("heredoc tag %q too long for DOS header", cfg.heredocTag)
-	}
-	banner := "Go Actually Portable"
-	if len(banner) > padLen {
-		banner = banner[:padLen]
-	}
-	prefixBuf.WriteString(prefix)
-	prefixBuf.WriteString(banner)
-	prefixBuf.WriteString(strings.Repeat(" ", padLen-len(banner)))
-	prefixBuf.WriteString(suffix)
-	if prefixBuf.Len() != 60 {
-		return nil, fmt.Errorf("internal error: DOS prefix length = %d, want 60", prefixBuf.Len())
-	}
-
 	var b bytes.Buffer
-	if cfg.enableBIOS {
-		msg := cfg.biosMessage
-		if msg == "" {
-			msg = formatDefaultBIOSMessage(cfg)
+	unixOnly := !cfg.hasWindowsPE && !cfg.enableBIOS
+	if unixOnly {
+		// Unix-only polyglot: drop the Windows MZ DOS header/heredoc completely and
+		// start with a real #! shebang so execve() works directly without ENOEXEC.
+		// macOS-only builds use /bin/dash (~1.5 ms faster than macOS /bin/sh bash 3.2).
+		allDarwin := len(cfg.entries) > 0
+		for _, e := range cfg.entries {
+			if e.os != "darwin" {
+				allDarwin = false
+				break
+			}
 		}
-		sector, err := buildBIOSSector(prefixBuf.Bytes(), cfg.heredocTag, cfg.biosCode, msg)
-		if err != nil {
-			return nil, err
+		if allDarwin {
+			b.WriteString("#!/bin/dash\n")
+		} else {
+			b.WriteString("#!/bin/sh\n")
 		}
-		b.Write(sector)
 	} else {
-		b.Write(prefixBuf.Bytes())
-		b.Write([]byte{0, 0, 0, 0})
-	}
+		// 1. Exact 60-byte prefix (0x00..0x3B) with ZERO NUL bytes.
+		prefix := "MZqHpF='"
+		suffix := "' <<'" + cfg.heredocTag + "'\n"
+		padLen := 60 - len(prefix) - len(suffix)
+		if padLen < 0 {
+			return nil, fmt.Errorf("heredoc tag %q too long for DOS header", cfg.heredocTag)
+		}
+		banner := "Go Actually Portable"
+		if len(banner) > padLen {
+			banner = banner[:padLen]
+		}
+		prefixBuf.WriteString(prefix)
+		prefixBuf.WriteString(banner)
+		prefixBuf.WriteString(strings.Repeat(" ", padLen-len(banner)))
+		prefixBuf.WriteString(suffix)
+		if prefixBuf.Len() != 60 {
+			return nil, fmt.Errorf("internal error: DOS prefix length = %d, want 60", prefixBuf.Len())
+		}
 
-	// 2. Close heredoc + classic APE MZ stub terminator.
-	b.WriteString("\n" + cfg.heredocTag + "\n#'\"\n")
+		if cfg.enableBIOS {
+			msg := cfg.biosMessage
+			if msg == "" {
+				msg = formatDefaultBIOSMessage(cfg)
+			}
+			sector, err := buildBIOSSector(prefixBuf.Bytes(), cfg.heredocTag, cfg.biosCode, msg)
+			if err != nil {
+				return nil, err
+			}
+			b.Write(sector)
+		} else {
+			b.Write(prefixBuf.Bytes())
+			b.Write([]byte{0, 0, 0, 0})
+		}
+
+		// 2. Close heredoc + classic APE MZ stub terminator.
+		b.WriteString("\n" + cfg.heredocTag + "\n#'\"\n")
+	}
 
 	if cfg.autoAssimilate {
 		b.WriteString("#a:1\n")
@@ -336,7 +357,11 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 			condition += "||"
 		}
 		condition += "{ [ -z \"${GOAPE_NO_ASSIMILATE:-}\" ]&&[ -w \"$s\" ];}"
-		fmt.Fprintf(&b, "%s&&{ { ln -L -- \"$s\" \"$k\"||ln -- \"$s\" \"$k\";} 2>/dev/null&&{ S=$k;trap _u 0;trap '_u;exit 130' INT;trap '_u;exit 143' TERM;};[ \"$(_d 0 2)\" = MZ ]||{ _u;exec \"$s\" \"$@\";};}\n", condition)
+		magic2 := "MZ"
+		if unixOnly {
+			magic2 = "#!"
+		}
+		fmt.Fprintf(&b, "%s&&{ { ln -L -- \"$s\" \"$k\"||ln -- \"$s\" \"$k\";} 2>/dev/null&&{ S=$k;trap _u 0;trap '_u;exit 130' INT;trap '_u;exit 143' TERM;};[ \"$(_d 0 2)\" = '%s' ]||{ _u;exec \"$s\" \"$@\";};}\n", condition, magic2)
 	}
 	// 5. First-run / control-flag path: single `uname -sm` fork.
 	b.WriteString("um=$(uname -sm)\n")

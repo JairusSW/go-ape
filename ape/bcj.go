@@ -28,9 +28,12 @@ func zstdParallelChunkSize(n int) int {
 	return ((n+parallelFrames-1)/parallelFrames + 4095) &^ 4095
 }
 
-// parallelChunkSize returns the 4 KiB-aligned chunk stride for 4-frame parallel
-// Zstd and LZMA decompression across 4 CPU cores (>= 512 KiB).
-func parallelChunkSize(n int, _ Compression) int {
+// parallelChunkSize returns the 4 KiB-aligned chunk stride for multi-frame parallel
+// Zstd, LZMA, and CAPE decompression.
+func parallelChunkSize(n int, comp Compression) int {
+	if comp == CompressionCape {
+		return capeFrameStride(n)
+	}
 	return zstdParallelChunkSize(n)
 }
 

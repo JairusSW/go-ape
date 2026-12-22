@@ -23,7 +23,7 @@ func TestPackUnixOnlyAndVerify(t *testing.T) {
 	p1 := Payload{OS: "linux", Arch: "amd64", Data: []byte("\x7fELF-fake-linux-amd64-payload")}
 	p2 := Payload{OS: "darwin", Arch: "arm64", Data: []byte("fake-darwin-arm64-payload")}
 
-	for _, comp := range []Compression{CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
+	for _, comp := range []Compression{CompressionCape, CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
 		t.Run("compress_"+string(comp), func(t *testing.T) {
 			outPath := filepath.Join(t.TempDir(), "test.com")
 			manifest, err := PackToFile(outPath, []Payload{p1, p2}, Options{
@@ -58,7 +58,7 @@ func TestPackUnixOnlyAndVerify(t *testing.T) {
 				t.Fatalf("Extract darwin/arm64 = %q, %v", got2, err)
 			}
 
-			// Verify zero NUL bytes in DOS prefix [0x00..0x3B].
+			// Verify Unix-only build drops Windows MZ header and starts with #!/bin/sh.
 			raw, err := os.ReadFile(outPath)
 			if err != nil {
 				t.Fatal(err)
@@ -66,8 +66,8 @@ func TestPackUnixOnlyAndVerify(t *testing.T) {
 			if bytes.IndexByte(raw[:60], 0) != -1 {
 				t.Fatalf("found NUL byte in first 60 bytes: %x", raw[:60])
 			}
-			if !bytes.HasPrefix(raw, []byte("MZqHpF='")) {
-				t.Fatalf("missing MZqHpF=' prefix: %q", raw[:16])
+			if !bytes.HasPrefix(raw, []byte("#!/bin/sh\n")) {
+				t.Fatalf("missing #!/bin/sh prefix on Unix-only build: %q", raw[:16])
 			}
 
 			// Verify valid PKZIP containing extra asset + manifest.
@@ -309,7 +309,7 @@ func TestPackDeterministic(t *testing.T) {
 		{OS: "darwin", Arch: "arm64", Data: bytes.Repeat([]byte("darwin-arm64-code"), 512)},
 		{OS: "linux", Arch: "arm64", Data: bytes.Repeat([]byte("darwin-arm64-code"), 510)},
 	}
-	for _, comp := range []Compression{CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
+	for _, comp := range []Compression{CompressionCape, CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
 		t.Run(string(comp), func(t *testing.T) {
 			opts := Options{
 				Compression: comp,
@@ -505,7 +505,7 @@ func main() { fmt.Println("auto-ok:" + strings.Join(os.Args[1:], ",")) }
 		t.Fatal(err)
 	}
 
-	for _, comp := range []Compression{CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
+	for _, comp := range []Compression{CompressionCape, CompressionLZMA, CompressionZstd, CompressionGzip, CompressionNone} {
 		t.Run(string(comp), func(t *testing.T) {
 			subDir := t.TempDir()
 			cacheDir := filepath.Join(subDir, "cache")

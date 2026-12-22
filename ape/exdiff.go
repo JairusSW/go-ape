@@ -427,6 +427,18 @@ func exdiffDecompress(comp []byte, old []byte, rawSize int64) ([]byte, error) {
 	return applyEXDiffStream(stream, old, rawSize)
 }
 
+// exdiffDecompressCape decodes a multi-frame CAPE-compressed GXDF stream against old into rawSize bytes.
+func exdiffDecompressCape(comp []byte, old []byte, rawSize int64) ([]byte, error) {
+	if rawSize < 0 {
+		return nil, errors.New("exdiff: negative output size")
+	}
+	stream, err := capeDecompress(comp, nil)
+	if err != nil {
+		return nil, err
+	}
+	return applyEXDiffStream(stream, old, rawSize)
+}
+
 const maxEXDiffOutputBytes int64 = 512 << 20
 
 func applyEXDiffStream(stream []byte, old []byte, rawSize int64) ([]byte, error) {

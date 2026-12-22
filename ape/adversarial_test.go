@@ -413,7 +413,7 @@ func TestRosetta2DarwinAMD64AssimilateOnARM64(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, comp := range []Compression{CompressionLZMA, CompressionZstd} {
+	for _, comp := range []Compression{CompressionCape, CompressionLZMA, CompressionZstd} {
 		apePath := filepath.Join(td, "rosetta-"+string(comp)+".com")
 		if _, err := PackToFile(apePath, []Payload{{OS: "darwin", Arch: "amd64", Data: wantBytes}}, Options{Compression: comp}); err != nil {
 			t.Fatalf("PackToFile(%s): %v", comp, err)
