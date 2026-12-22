@@ -38,6 +38,9 @@
 #ifdef GOAPE_USE_LZMA
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_LZMA
 #include "third_party/lzmadec.h"
+#elif defined(GOAPE_USE_CAPE)
+#define GOAPE_ACTIVE_COMP GOAPE_COMP_CAPE
+#include "third_party/capedec.h"
 #else
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_ZSTD
 #define ZSTD_STATIC_LINKING_ONLY
@@ -377,6 +380,11 @@ static int mmap_ok(long r) {
     return (uint64_t)r < (uint64_t)(-4095L);
 }
 
+#ifdef GOAPE_USE_CAPE
+#define MAX_ZSTD_THREADS 16
+/* CAPE decoder states are dynamically mmap'd per decode call to keep static BSS minimal. */
+static uint8_t g_worker_stacks[MAX_ZSTD_THREADS - 1][16384] __attribute__((aligned(16)));
+#else
 #define MAX_ZSTD_THREADS 4
 #ifdef GOAPE_USE_LZMA
 static struct goape_lzma_state g_lzma_state[MAX_ZSTD_THREADS] __attribute__((aligned(64)));
@@ -384,6 +392,7 @@ static struct goape_lzma_state g_lzma_state[MAX_ZSTD_THREADS] __attribute__((ali
 static uint8_t g_dctx_buf[MAX_ZSTD_THREADS][196608] __attribute__((aligned(64)));
 #endif
 static uint8_t g_worker_stacks[MAX_ZSTD_THREADS - 1][32768] __attribute__((aligned(16)));
+#endif
 
 static int overlaps_loader(uint64_t start, uint64_t end, uint64_t pc, uint64_t sp) {
     uint64_t pc_lo = (pc > 65536) ? pc - 65536 : 0;
@@ -410,6 +419,11 @@ struct zstd_frame_job {
 #ifdef GOAPE_USE_LZMA
     struct goape_lzma_state *lzma_st;
     uint8_t        lzma_prop;
+#elif defined(GOAPE_USE_CAPE)
+    struct goape_cape_state *cape_st;
+    size_t         ex_out_off;
+    size_t         ex_out_len;
+    int            ex_fused;
 #else
     uint8_t       *dctx_buf;
     size_t         dctx_buf_sz;
@@ -424,6 +438,32 @@ static void zstd_frame_worker(void *arg) {
     if (goape_lzma1_decode(j->lzma_st, j->dst, j->dst_len, j->src, j->src_len, j->lzma_prop) != 0) {
         j->ok = 0;
         return;
+    }
+#elif defined(GOAPE_USE_CAPE)
+    if (j->dst_len > 0) {
+        const uint8_t *d = j->exdiff ? 0 : j->dict;
+        size_t dl = j->exdiff ? 0 : j->dict_len;
+        if (goape_cape_decode_frame(j->cape_st, d, dl, j->dst, j->dst_len, j->src, j->src_len) != 0) {
+            j->ok = 0;
+            return;
+        }
+    }
+    if (j->exdiff && j->ex_fused) {
+        if (j->dst_len < GOAPE_GXDF_HDR_SIZE ||
+            goape_rd32_le(j->dst + 4) != j->ex_out_off ||
+            goape_rd32_le(j->dst + 8) != j->ex_out_len) {
+            j->ok = 0;
+            return;
+        }
+        size_t w = 0;
+        if (goape_exdiff_apply_chunk(j->final_out, j->final_out_len, j->dict, j->dict_len,
+                                     j->dst, j->dst_len,
+                                     j->bcj_arm64 ? GOAPE_BCJ_HOST : GOAPE_BCJ_NONE, &w) != 0 ||
+            w != j->ex_out_len) {
+            j->ok = 0;
+            return;
+        }
+        j->written = w;
     }
 #else
     ZSTD_DCtx *dctx = ZSTD_initStaticDCtx(j->dctx_buf, j->dctx_buf_sz);
@@ -448,6 +488,11 @@ static void zstd_frame_worker(void *arg) {
     }
     j->ok = 1;
 }
+
+#ifdef GOAPE_USE_CAPE
+static struct goape_cape_state *g_cape_states = 0;
+static size_t g_cape_states_bytes = 0;
+#endif
 
 static int decompress_zstd_buf(
     uint8_t *out, size_t out_len,
@@ -495,6 +540,67 @@ static int decompress_zstd_buf(
     }
     nframes = (int)nf;
     if (sp != src_len) return -1;
+#elif defined(GOAPE_USE_CAPE)
+    if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
+    uint32_t nf = goape_rd32_le(src + 4);
+    if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
+    size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
+    if (data_off > src_len) return -1;
+    if (!g_cape_states) {
+        size_t need = (size_t)MAX_ZSTD_THREADS * sizeof(struct goape_cape_state);
+        long m = sys6(SYS_mmap, 0, (long)need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (!mmap_ok(m)) return -1;
+        g_cape_states = (struct goape_cape_state *)(uintptr_t)m;
+        g_cape_states_bytes = need;
+    }
+    struct goape_cape_state *cape_states = g_cape_states;
+    sp = data_off;
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+        size_t cl = goape_rd32_le(ent + 0);
+        size_t rl = goape_rd32_le(ent + 4);
+        size_t cap = exdiff ? max_exdiff : out_len;
+        if (cl > src_len - sp || rl > cap - dp || (rl > 0 && cl == 0)) {
+            return -1;
+        }
+        jobs[i].src = src + sp;
+        jobs[i].src_len = cl;
+        jobs[i].dst = 0;
+        jobs[i].dst_len = rl;
+        jobs[i].dst_off = dp;
+        jobs[i].final_out = out;
+        jobs[i].final_out_len = out_len;
+        jobs[i].dict = dict;
+        jobs[i].dict_len = dict_len;
+        jobs[i].bcj_arm64 = bcj_arm64;
+        jobs[i].exdiff = exdiff;
+        jobs[i].cape_st = &cape_states[i];
+        jobs[i].ex_out_off = goape_rd32_le(ent + 8);
+        jobs[i].ex_out_len = 0;
+        jobs[i].ex_fused = 0;
+        jobs[i].written = 0;
+        jobs[i].ok = 0;
+        sp += cl;
+        dp += rl;
+    }
+    nframes = (int)nf;
+    if (sp != src_len) {
+        return -1;
+    }
+    if (exdiff && nframes > 0 && jobs[0].ex_out_off == 0) {
+        int can_fuse = 1;
+        for (int i = 0; i < nframes; i++) {
+            size_t next_off = (i + 1 < nframes) ? jobs[i + 1].ex_out_off : out_len;
+            if (next_off < jobs[i].ex_out_off || next_off > out_len) {
+                can_fuse = 0;
+                break;
+            }
+            jobs[i].ex_out_len = next_off - jobs[i].ex_out_off;
+        }
+        if (can_fuse) {
+            for (int i = 0; i < nframes; i++) jobs[i].ex_fused = 1;
+        }
+    }
 #else
     while (sp < src_len && nframes < MAX_ZSTD_THREADS) {
         size_t fcs = ZSTD_findFrameCompressedSize(src + sp, src_len - sp);
@@ -530,9 +636,13 @@ static int decompress_zstd_buf(
 #endif
 
     if (exdiff) {
-        if (nframes == 0 || sp != src_len || dp == 0) return -1;
+        if (nframes == 0 || sp != src_len || dp == 0) {
+            return -1;
+        }
         long exbuf = sys6(SYS_mmap, 0, (long)dp, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (!mmap_ok(exbuf)) return -1;
+        if (!mmap_ok(exbuf)) {
+            return -1;
+        }
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = (uint8_t *)(uintptr_t)exbuf + jobs[i].dst_off;
         }
@@ -562,9 +672,18 @@ static int decompress_zstd_buf(
         }
         int rc = -1;
         if (all_ok) {
-            rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len,
-                                          (const uint8_t *)(uintptr_t)exbuf, dp,
-                                          bcj_arm64 ? GOAPE_BCJ_HOST : GOAPE_BCJ_NONE);
+#ifdef GOAPE_USE_CAPE
+            if (jobs[0].ex_fused) {
+                size_t total_w = 0;
+                for (int i = 0; i < nframes; i++) total_w += jobs[i].written;
+                rc = (total_w == out_len) ? 0 : -1;
+            } else
+#endif
+            {
+                rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len,
+                                              (const uint8_t *)(uintptr_t)exbuf, dp,
+                                              bcj_arm64 ? GOAPE_BCJ_HOST : GOAPE_BCJ_NONE);
+            }
         }
         sys2(SYS_munmap, exbuf, (long)dp);
         return rc;
@@ -605,7 +724,9 @@ static int decompress_zstd_buf(
         return all_ok ? 0 : -1;
     }
 
-#ifdef GOAPE_USE_LZMA
+#ifdef GOAPE_USE_CAPE
+    return -1;
+#elif defined(GOAPE_USE_LZMA)
     return -1;
 #else
     ZSTD_DCtx *dctx = ZSTD_initStaticDCtx(g_dctx_buf[0], sizeof(g_dctx_buf[0]));
@@ -689,6 +810,13 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
     long fmap = sys6(SYS_mmap, 0, (long)file_size, PROT_READ, MAP_PRIVATE, sfd, 0);
     if (!mmap_ok(fmap)) return 0;
     uint8_t *out = decompress_zstd_rec((const uint8_t *)(uintptr_t)fmap, file_size, e, hdr, hdr_len, 1, 0);
+#ifdef GOAPE_USE_CAPE
+    if (g_cape_states) {
+        sys2(SYS_munmap, (long)(uintptr_t)g_cape_states, (long)g_cape_states_bytes);
+        g_cape_states = 0;
+        g_cape_states_bytes = 0;
+    }
+#endif
     sys2(SYS_munmap, fmap, (long)file_size);
     return out;
 }

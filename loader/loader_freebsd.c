@@ -25,6 +25,9 @@
 #ifdef GOAPE_USE_LZMA
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_LZMA
 #include "third_party/lzmadec.h"
+#elif defined(GOAPE_USE_CAPE)
+#define GOAPE_ACTIVE_COMP GOAPE_COMP_CAPE
+#include "third_party/capedec.h"
 #else
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_ZSTD
 #define ZSTD_STATIC_LINKING_ONLY
@@ -331,6 +334,68 @@ static int decompress_zstd_buf_fb(
     }
     return 0;
 }
+#elif defined(GOAPE_USE_CAPE)
+static int decompress_zstd_buf_fb(
+    void *cape_st_ptr, uint8_t *out, size_t out_len,
+    const uint8_t *src, size_t src_len,
+    const uint8_t *dict, size_t dict_len,
+    int bcj_arm64, int exdiff
+) {
+    struct goape_cape_state *st = (struct goape_cape_state *)cape_st_ptr;
+    if (!st) return -1;
+    if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
+    uint32_t nf = goape_rd32_le(src + 4);
+    if (nf == 0 || nf > 16) return -1;
+    size_t sp = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
+    if (sp > src_len) return -1;
+    size_t max_exdiff = (out_len < (256u << 20)) ? (out_len * 2 + (64u << 20)) : (512u << 20);
+    if (max_exdiff > (512u << 20)) max_exdiff = (512u << 20);
+    size_t cap = exdiff ? max_exdiff : out_len;
+    size_t total_rl = 0;
+    size_t cur_sp = sp;
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+        size_t cl = goape_rd32_le(ent + 0);
+        size_t rl = goape_rd32_le(ent + 4);
+        if (cl > src_len - cur_sp || rl > cap - total_rl || (rl > 0 && cl == 0)) return -1;
+        cur_sp += cl;
+        total_rl += rl;
+    }
+    if (cur_sp != src_len) return -1;
+
+    if (exdiff) {
+        if (total_rl == 0) return -1;
+        long exbuf = sys6(SYS_mmap, 0, (long)total_rl, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (!mmap_ok(exbuf)) return -1;
+        size_t dp = 0;
+        for (uint32_t i = 0; i < nf; i++) {
+            const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+            size_t cl = goape_rd32_le(ent + 0);
+            size_t rl = goape_rd32_le(ent + 4);
+            if (rl > 0 && goape_cape_decode_frame(st, 0, 0, (uint8_t *)(uintptr_t)exbuf + dp, rl, src + sp, cl) != 0) {
+                sys2(SYS_munmap, exbuf, (long)total_rl);
+                return -1;
+            }
+            sp += cl;
+            dp += rl;
+        }
+        int rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len, (const uint8_t *)(uintptr_t)exbuf, total_rl, bcj_arm64 ? GOAPE_BCJ_HOST : GOAPE_BCJ_NONE);
+        sys2(SYS_munmap, exbuf, (long)total_rl);
+        return rc;
+    }
+    if (total_rl != out_len) return -1;
+    size_t dp = 0;
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+        size_t cl = goape_rd32_le(ent + 0);
+        size_t rl = goape_rd32_le(ent + 4);
+        if (rl > 0 && goape_cape_decode_frame(st, dict, dict_len, out + dp, rl, src + sp, cl) != 0) return -1;
+        if (bcj_arm64) goape_bcj_decode_at(out + dp, rl, dp);
+        sp += cl;
+        dp += rl;
+    }
+    return 0;
+}
 #else
 static uint8_t g_dctx_buf[262144] __attribute__((aligned(64)));
 
@@ -442,7 +507,14 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
     long fmap = sys6(SYS_mmap, 0, (long)file_size, PROT_READ, MAP_PRIVATE, sfd, 0);
     if (!mmap_ok(fmap)) return 0;
     void *dctx = 0;
-#ifndef GOAPE_USE_LZMA
+#ifdef GOAPE_USE_CAPE
+    long zst = sys6(SYS_mmap, 0, (long)sizeof(struct goape_cape_state), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (!mmap_ok(zst)) {
+        sys2(SYS_munmap, fmap, (long)file_size);
+        return 0;
+    }
+    dctx = (void *)(uintptr_t)zst;
+#elif !defined(GOAPE_USE_LZMA)
     dctx = ZSTD_initStaticDCtx(g_dctx_buf, sizeof(g_dctx_buf));
     if (!dctx) {
         sys2(SYS_munmap, fmap, (long)file_size);
@@ -451,6 +523,9 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
     ZSTD_DCtx_setParameter((ZSTD_DCtx *)dctx, ZSTD_d_windowLogMax, 28);
 #endif
     uint8_t *out = decompress_zstd_rec_fb(dctx, (const uint8_t *)(uintptr_t)fmap, file_size, e, hdr, hdr_len, 1, 0);
+#ifdef GOAPE_USE_CAPE
+    sys2(SYS_munmap, zst, (long)sizeof(struct goape_cape_state));
+#endif
     sys2(SYS_munmap, fmap, (long)file_size);
     return out;
 }

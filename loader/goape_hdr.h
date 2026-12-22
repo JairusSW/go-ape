@@ -31,15 +31,25 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#if (defined(__aarch64__) || defined(__arm64__)) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif (defined(__x86_64__) || defined(_M_X64)) && defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #define GOAPE_COMP_NONE 0
 #define GOAPE_COMP_GZIP 1
 #define GOAPE_COMP_ZSTD 2
 #define GOAPE_COMP_LZMA 3
+#define GOAPE_COMP_CAPE 4
 
 #define GOAPE_GLZM_MAGIC    0x4D5A4C47u
 #define GOAPE_GLZM_HDR_SIZE 8
 #define GOAPE_GLZM_ENT_SIZE 12
+
+#define GOAPE_CAPE_MAGIC    0x45504143u
+#define GOAPE_CAPE_HDR_SIZE 8
+#define GOAPE_CAPE_ENT_SIZE 12
 
 #define GOAPE_DICT_RAW          0
 #define GOAPE_DICT_ZSTD         1
@@ -191,7 +201,39 @@ static inline int goape_find_entry_by_off(
 
 static inline void goape_bcj_arm64_decode_at(uint8_t *buf, size_t len, size_t base_off) {
     size_t n = len & ~(size_t)3;
-    for (size_t i = 0; i < n; i += 4) {
+    size_t i = 0;
+#if (defined(__aarch64__) || defined(__arm64__)) && defined(__ARM_NEON)
+    static const uint32_t k_step_bl[4]   = { 0u, 1u, 2u, 3u };
+    static const uint32_t k_step_byte[4] = { 0u, 4u, 8u, 12u };
+    uint32x4_t m_bl      = vdupq_n_u32(0xFC000000u);
+    uint32x4_t v_bl      = vdupq_n_u32(0x94000000u);
+    uint32x4_t m_adrp    = vdupq_n_u32(0x9F000000u);
+    uint32x4_t v_adrp    = vdupq_n_u32(0x90000000u);
+    uint32x4_t m_adrp_k  = vdupq_n_u32(0x9F00001Fu);
+    uint32x4_t m_3       = vdupq_n_u32(3u);
+    uint32x4_t m_p_hi    = vdupq_n_u32(0x1FFFFCu);
+    uint32x4_t m_immlo   = vdupq_n_u32(0x60000000u);
+    uint32x4_t m_immhi   = vdupq_n_u32(0x00FFFFE0u);
+    uint32x4_t step_bl   = vld1q_u32(k_step_bl);
+    uint32x4_t step_byte = vld1q_u32(k_step_byte);
+    for (; i + 16 <= n; i += 16) {
+        uint32x4_t w = vld1q_u32((const uint32_t *)(buf + i));
+        uint32x4_t is_bl   = vceqq_u32(vandq_u32(w, m_bl), v_bl);
+        uint32x4_t is_adrp = vceqq_u32(vandq_u32(w, m_adrp), v_adrp);
+        uint32x4_t pos_bl  = vaddq_u32(vdupq_n_u32((uint32_t)((base_off + i) >> 2)), step_bl);
+        uint32x4_t bl_out  = vbslq_u32(m_bl, w, vsubq_u32(w, pos_bl));
+        uint32x4_t p_lo    = vandq_u32(vshrq_n_u32(w, 29), m_3);
+        uint32x4_t p_hi    = vandq_u32(vshrq_n_u32(w, 3), m_p_hi);
+        uint32x4_t pos_pg  = vshrq_n_u32(vaddq_u32(vdupq_n_u32((uint32_t)(base_off + i)), step_byte), 12);
+        uint32x4_t imm_a   = vsubq_u32(vorrq_u32(p_hi, p_lo), pos_pg);
+        uint32x4_t a_out   = vorrq_u32(vandq_u32(w, m_adrp_k),
+                                       vorrq_u32(vandq_u32(vshlq_n_u32(imm_a, 29), m_immlo),
+                                                 vandq_u32(vshlq_n_u32(imm_a, 3), m_immhi)));
+        uint32x4_t res = vbslq_u32(is_bl, bl_out, vbslq_u32(is_adrp, a_out, w));
+        vst1q_u32((uint32_t *)(buf + i), res);
+    }
+#endif
+    for (; i < n; i += 4) {
         size_t pos = base_off + i;
         uint32_t ins;
         __builtin_memcpy(&ins, buf + i, 4);
@@ -439,7 +481,17 @@ static inline int goape_exdiff_apply_chunk(
                 const uint8_t *op = old + (size_t)old_pos;
                 const uint8_t *dp = diff + d_pos;
                 uint8_t *wp = dst + dst_pos;
-                for (uint32_t k = 0; k < add_l; k++) {
+                uint32_t k = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+                for (; k + 16 <= add_l; k += 16) {
+                    vst1q_u8(wp + k, vaddq_u8(vld1q_u8(op + k), vld1q_u8(dp + k)));
+                }
+#elif defined(__x86_64__) && defined(__SSE2__)
+                for (; k + 16 <= add_l; k += 16) {
+                    _mm_storeu_si128((__m128i *)(wp + k), _mm_add_epi8(_mm_loadu_si128((const __m128i *)(op + k)), _mm_loadu_si128((const __m128i *)(dp + k))));
+                }
+#endif
+                for (; k < add_l; k++) {
                     wp[k] = (uint8_t)(op[k] + dp[k]);
                 }
             } else {

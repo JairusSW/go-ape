@@ -40,6 +40,7 @@
 #include <mach/mach_vm.h>
 #include <mach/vm_prot.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,9 @@
 #ifdef GOAPE_USE_LZMA
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_LZMA
 #include "third_party/lzmadec.h"
+#elif defined(GOAPE_USE_CAPE)
+#define GOAPE_ACTIVE_COMP GOAPE_COMP_CAPE
+#include "third_party/capedec.h"
 #else
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_ZSTD
 #define ZSTD_STATIC_LINKING_ONLY
@@ -92,6 +96,8 @@ struct seg_info {
     int       is_text;
     uintptr_t mapped_addr;
     size_t    mapped_size;
+    uint64_t  ic_start;
+    uint64_t  ic_end;
 };
 
 struct dylib_req {
@@ -369,25 +375,13 @@ static int resolve_symbol(void **handles, int ndylibs, int lib_ordinal, const ch
     return 0;
 }
 
-static int do_rebase_at(struct seg_info *segs, int nsegs, int seg_index, uint64_t seg_offset, uint8_t type, int64_t slide) {
-    if (seg_index < 0 || seg_index >= nsegs || segs[seg_index].is_pagezero) return -1;
-    if (segs[seg_index].mapped_size < 8 || seg_offset > segs[seg_index].mapped_size - 8) return -1;
-    uint8_t *loc = (uint8_t *)(segs[seg_index].mapped_addr + seg_offset);
-    if (type == REBASE_TYPE_POINTER) {
-        uint64_t val;
-        memcpy(&val, loc, 8);
-        val = (uint64_t)((int64_t)val + slide);
-        memcpy(loc, &val, 8);
-        return 0;
-    }
-    return -1;
-}
-
 static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info *segs, int nsegs, int64_t slide) {
     const uint8_t *p = data;
     const uint8_t *end = data + size;
     uint8_t type = 0;
-    int seg_index = 0;
+    int seg_index = -1;
+    uint8_t *seg_base = NULL;
+    size_t seg_limit = 0;
     uint64_t seg_offset = 0;
 
     while (p < end) {
@@ -403,6 +397,12 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
         case REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB:
             seg_index = imm;
             if (read_uleb128(&p, end, &seg_offset) != 0) return -1;
+            if (seg_index < 0 || seg_index >= nsegs || segs[seg_index].is_pagezero || segs[seg_index].mapped_size < 8) {
+                seg_base = NULL; seg_limit = 0;
+            } else {
+                seg_base = (uint8_t *)segs[seg_index].mapped_addr;
+                seg_limit = segs[seg_index].mapped_size - 8;
+            }
             break;
         case REBASE_OPCODE_ADD_ADDR_ULEB: {
             uint64_t delta;
@@ -414,23 +414,37 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             seg_offset += (uint64_t)imm * 8;
             break;
         case REBASE_OPCODE_DO_REBASE_IMM_TIMES:
+            if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
             for (uint8_t i = 0; i < imm; i++) {
-                if (do_rebase_at(segs, nsegs, seg_index, seg_offset, type, slide) != 0) return -1;
+                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
+                uint64_t val;
+                memcpy(&val, seg_base + seg_offset, 8);
+                val = (uint64_t)((int64_t)val + slide);
+                memcpy(seg_base + seg_offset, &val, 8);
                 seg_offset += 8;
             }
             break;
         case REBASE_OPCODE_DO_REBASE_ULEB_TIMES: {
             uint64_t count;
             if (read_uleb128(&p, end, &count) != 0) return -1;
+            if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
             for (uint64_t i = 0; i < count; i++) {
-                if (do_rebase_at(segs, nsegs, seg_index, seg_offset, type, slide) != 0) return -1;
+                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
+                uint64_t val;
+                memcpy(&val, seg_base + seg_offset, 8);
+                val = (uint64_t)((int64_t)val + slide);
+                memcpy(seg_base + seg_offset, &val, 8);
                 seg_offset += 8;
             }
             break;
         }
         case REBASE_OPCODE_DO_REBASE_ADD_ADDR_ULEB: {
             uint64_t delta;
-            if (do_rebase_at(segs, nsegs, seg_index, seg_offset, type, slide) != 0) return -1;
+            if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base || seg_offset > seg_limit, 0)) return -1;
+            uint64_t val;
+            memcpy(&val, seg_base + seg_offset, 8);
+            val = (uint64_t)((int64_t)val + slide);
+            memcpy(seg_base + seg_offset, &val, 8);
             if (read_uleb128(&p, end, &delta) != 0) return -1;
             seg_offset += 8 + delta;
             break;
@@ -440,13 +454,19 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             if (read_uleb128(&p, end, &count) != 0) return -1;
             if (read_uleb128(&p, end, &skip) != 0) return -1;
             if (skip > UINT64_MAX - 8) return -1;
+            if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
+            uint64_t stride = 8 + skip;
             for (uint64_t i = 0; i < count; i++) {
-                if (do_rebase_at(segs, nsegs, seg_index, seg_offset, type, slide) != 0) return -1;
-                if (seg_offset > UINT64_MAX - (8 + skip)) {
+                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
+                uint64_t val;
+                memcpy(&val, seg_base + seg_offset, 8);
+                val = (uint64_t)((int64_t)val + slide);
+                memcpy(seg_base + seg_offset, &val, 8);
+                if (seg_offset > UINT64_MAX - stride) {
                     if (i + 1 < count) return -1;
                     break;
                 }
-                seg_offset += 8 + skip;
+                seg_offset += stride;
             }
             break;
         }
@@ -742,9 +762,16 @@ static void jump_unixthread_x86_64(uintptr_t entry, int argc, char **vec, size_t
  * directly into an anonymous mmap buffer of size e->raw.
  * Returns MAP_FAILED on error.
  */
+#ifdef GOAPE_USE_CAPE
+#define MAX_ZSTD_THREADS 16
+#define MAX_CAPE_WORKERS 8
+#else
 #define MAX_ZSTD_THREADS 4
+#endif
 #ifdef GOAPE_USE_LZMA
 static struct goape_lzma_state g_lzma_state[MAX_ZSTD_THREADS] __attribute__((aligned(64)));
+#elif defined(GOAPE_USE_CAPE)
+/* CAPE decoder states are dynamically mmap'd per decode call to keep static BSS zero. */
 #else
 static uint8_t g_dctx_buf[MAX_ZSTD_THREADS][196608] __attribute__((aligned(64)));
 #endif
@@ -764,6 +791,11 @@ struct zstd_frame_job {
 #ifdef GOAPE_USE_LZMA
     struct goape_lzma_state *lzma_st;
     uint8_t        lzma_prop;
+#elif defined(GOAPE_USE_CAPE)
+    struct goape_cape_state *cape_st;
+    size_t         ex_out_off;
+    size_t         ex_out_len;
+    int            ex_fused;
 #else
     uint8_t       *dctx_buf;
     size_t         dctx_buf_sz;
@@ -778,6 +810,31 @@ static void *zstd_frame_worker(void *arg) {
     if (goape_lzma1_decode(j->lzma_st, j->dst, j->dst_len, j->src, j->src_len, j->lzma_prop) != 0) {
         j->ok = 0;
         return NULL;
+    }
+#elif defined(GOAPE_USE_CAPE)
+    if (j->dst_len > 0) {
+        const uint8_t *d = j->exdiff ? NULL : j->dict;
+        size_t dl = j->exdiff ? 0 : j->dict_len;
+        if (goape_cape_decode_frame(j->cape_st, d, dl, j->dst, j->dst_len, j->src, j->src_len) != 0) {
+            j->ok = 0;
+            return NULL;
+        }
+    }
+    if (j->exdiff && j->ex_fused) {
+        if (j->dst_len < GOAPE_GXDF_HDR_SIZE ||
+            goape_rd32_le(j->dst + 4) != j->ex_out_off ||
+            goape_rd32_le(j->dst + 8) != j->ex_out_len) {
+            j->ok = 0;
+            return NULL;
+        }
+        size_t w = 0;
+        if (goape_exdiff_apply_chunk(j->final_out, j->final_out_len, j->dict, j->dict_len,
+                                     j->dst, j->dst_len, j->bcj_arm64, &w) != 0 ||
+            w != j->ex_out_len) {
+            j->ok = 0;
+            return NULL;
+        }
+        j->written = w;
     }
 #else
     ZSTD_DCtx *dctx = ZSTD_initStaticDCtx(j->dctx_buf, j->dctx_buf_sz);
@@ -803,6 +860,114 @@ static void *zstd_frame_worker(void *arg) {
     j->ok = 1;
     return NULL;
 }
+
+/* Pre-load non-libSystem Mach-O dylibs (e.g. Security/CoreFoundation) from Frame 0
+ * while worker threads decode Frames 1..N in parallel! */
+static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
+    if (len < sizeof(struct mach_header_64)) return;
+    struct mach_header_64 mh;
+    memcpy(&mh, buf, sizeof(mh));
+    if (mh.magic != MH_MAGIC_64 || mh.cputype != HOST_CPU_TYPE ||
+        mh.filetype != MH_EXECUTE || (mh.flags & MH_PIE) == 0 ||
+        mh.sizeofcmds == 0 || mh.sizeofcmds > 1024 * 1024 ||
+        sizeof(mh) + (uint64_t)mh.sizeofcmds > len) {
+        return;
+    }
+    const uint8_t *cur = buf + sizeof(mh);
+    const uint8_t *end = cur + mh.sizeofcmds;
+    for (uint32_t i = 0; i < mh.ncmds; i++) {
+        if (cur + sizeof(struct load_command) > end) break;
+        const struct load_command *lc = (const struct load_command *)cur;
+        if (lc->cmdsize < sizeof(struct load_command) || cur + lc->cmdsize > end) break;
+        if (lc->cmd == LC_LOAD_DYLIB || lc->cmd == LC_LOAD_WEAK_DYLIB ||
+            lc->cmd == LC_REEXPORT_DYLIB || lc->cmd == LC_LAZY_LOAD_DYLIB) {
+            if (lc->cmdsize >= sizeof(struct dylib_command)) {
+                const struct dylib_command *dc = (const struct dylib_command *)cur;
+                uint32_t noff = dc->dylib.name.offset;
+                if (noff < lc->cmdsize) {
+                    const char *name = (const char *)(cur + noff);
+                    if (memchr(name, '\0', lc->cmdsize - noff) &&
+                        strcmp(name, "/usr/lib/libSystem.B.dylib") != 0) {
+                        if (!dlopen(name, RTLD_LAZY | RTLD_NOLOAD)) {
+                            (void)dlopen(name, RTLD_LAZY | RTLD_GLOBAL);
+                        }
+                    }
+                }
+            }
+        }
+        cur += lc->cmdsize;
+    }
+}
+
+#ifdef GOAPE_USE_CAPE
+static struct goape_cape_state *g_cape_states = NULL;
+static size_t g_cape_states_bytes = 0;
+
+struct cape_work_pool {
+    struct zstd_frame_job *jobs;
+    int                    nframes;
+    int                    next_idx;
+};
+
+struct cape_worker_arg {
+    struct cape_work_pool   *pool;
+    struct goape_cape_state *st;
+};
+
+static void *cape_pool_worker(void *arg) {
+    struct cape_worker_arg *wa = (struct cape_worker_arg *)arg;
+    struct cape_work_pool *pool = wa->pool;
+    for (;;) {
+        int idx = __atomic_fetch_add(&pool->next_idx, 1, __ATOMIC_RELAXED);
+        if (idx >= pool->nframes) break;
+        pool->jobs[idx].cape_st = wa->st;
+        zstd_frame_worker(&pool->jobs[idx]);
+    }
+    return NULL;
+}
+
+static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape_cape_state *states, int overlap_dlopen) {
+    int nworkers = (nframes < MAX_CAPE_WORKERS) ? nframes : MAX_CAPE_WORKERS;
+    struct cape_work_pool pool = { jobs, nframes, overlap_dlopen ? 1 : 0 };
+    struct cape_worker_arg wargs[MAX_CAPE_WORKERS];
+    for (int i = 0; i < nworkers; i++) {
+        wargs[i].pool = &pool;
+        wargs[i].st = &states[i];
+    }
+    if (nworkers == 1) {
+        pool.next_idx = 0;
+        cape_pool_worker(&wargs[0]);
+        return;
+    }
+    pthread_t threads[MAX_CAPE_WORKERS];
+    int spawned[MAX_CAPE_WORKERS];
+    pthread_attr_t pattr;
+    int has_pattr = (pthread_attr_init(&pattr) == 0);
+    if (has_pattr) {
+        pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+        pthread_attr_setstacksize(&pattr, 65536);
+    }
+    for (int i = 1; i < nworkers; i++) {
+        spawned[i] = (pthread_create(&threads[i], has_pattr ? &pattr : NULL, cape_pool_worker, &wargs[i]) == 0);
+    }
+    if (has_pattr) pthread_attr_destroy(&pattr);
+    if (overlap_dlopen) {
+        /* Main thread decodes Frame 0 first, immediately pre-loads Mach-O dylibs
+         * while workers decode Frames 1..N, then joins the pool for any leftover frames. */
+        jobs[0].cape_st = wargs[0].st;
+        zstd_frame_worker(&jobs[0]);
+        if (jobs[0].ok && jobs[0].dst && jobs[0].dst_len >= sizeof(struct mach_header_64)) {
+            pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+        }
+    }
+    cape_pool_worker(&wargs[0]);
+    for (int i = 1; i < nworkers; i++) {
+        if (spawned[i]) pthread_join(threads[i], NULL);
+    }
+}
+#endif
+
+static size_t g_last_decomp_cap = 0;
 
 static int decompress_zstd_buf(
     uint8_t *out, size_t out_len,
@@ -850,6 +1015,67 @@ static int decompress_zstd_buf(
     }
     nframes = (int)nf;
     if (sp != src_len) return -1;
+#elif defined(GOAPE_USE_CAPE)
+    if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
+    uint32_t nf = goape_rd32_le(src + 4);
+    if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
+    size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
+    if (data_off > src_len) return -1;
+    if (!g_cape_states) {
+        size_t need = (size_t)MAX_CAPE_WORKERS * sizeof(struct goape_cape_state);
+        void *m = mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) return -1;
+        g_cape_states = (struct goape_cape_state *)m;
+        g_cape_states_bytes = need;
+    }
+    struct goape_cape_state *cape_states = g_cape_states;
+    sp = data_off;
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+        size_t cl = goape_rd32_le(ent + 0);
+        size_t rl = goape_rd32_le(ent + 4);
+        size_t cap = exdiff ? max_exdiff : out_len;
+        if (cl > src_len - sp || rl > cap - dp || (rl > 0 && cl == 0)) {
+            return -1;
+        }
+        jobs[i].src = src + sp;
+        jobs[i].src_len = cl;
+        jobs[i].dst = NULL;
+        jobs[i].dst_len = rl;
+        jobs[i].dst_off = dp;
+        jobs[i].final_out = out;
+        jobs[i].final_out_len = out_len;
+        jobs[i].dict = dict;
+        jobs[i].dict_len = dict_len;
+        jobs[i].bcj_arm64 = bcj_kind;
+        jobs[i].exdiff = exdiff;
+        jobs[i].cape_st = NULL;
+        jobs[i].ex_out_off = goape_rd32_le(ent + 8);
+        jobs[i].ex_out_len = 0;
+        jobs[i].ex_fused = 0;
+        jobs[i].written = 0;
+        jobs[i].ok = 0;
+        sp += cl;
+        dp += rl;
+    }
+    nframes = (int)nf;
+    if (sp != src_len) {
+        return -1;
+    }
+    if (exdiff && nframes > 0 && jobs[0].ex_out_off == 0) {
+        int can_fuse = 1;
+        for (int i = 0; i < nframes; i++) {
+            size_t next_off = (i + 1 < nframes) ? jobs[i + 1].ex_out_off : out_len;
+            if (next_off < jobs[i].ex_out_off || next_off > out_len) {
+                can_fuse = 0;
+                break;
+            }
+            jobs[i].ex_out_len = next_off - jobs[i].ex_out_off;
+        }
+        if (can_fuse) {
+            for (int i = 0; i < nframes; i++) jobs[i].ex_fused = 1;
+        }
+    }
 #else
     while (sp < src_len && nframes < MAX_ZSTD_THREADS) {
         size_t fcs = ZSTD_findFrameCompressedSize(src + sp, src_len - sp);
@@ -885,30 +1111,56 @@ static int decompress_zstd_buf(
 #endif
 
     if (exdiff) {
-        if (nframes == 0 || sp != src_len || dp == 0) return -1;
+        if (nframes == 0 || sp != src_len || dp == 0) {
+            return -1;
+        }
         void *exbuf = mmap(NULL, dp, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (exbuf == MAP_FAILED) return -1;
+        if (exbuf == MAP_FAILED) {
+            return -1;
+        }
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = (uint8_t *)exbuf + jobs[i].dst_off;
         }
+#ifdef GOAPE_USE_CAPE
+        run_cape_pool(jobs, nframes, cape_states, 0);
+#else
         pthread_t threads[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
+        pthread_attr_t pattr;
+        int has_pattr = (pthread_attr_init(&pattr) == 0);
+        if (has_pattr) {
+            pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+            pthread_attr_setstacksize(&pattr, 65536);
+        }
         for (int i = 1; i < nframes; i++) {
-            spawned[i] = (pthread_create(&threads[i], NULL, zstd_frame_worker, &jobs[i]) == 0);
+            spawned[i] = (pthread_create(&threads[i], has_pattr ? &pattr : NULL, zstd_frame_worker, &jobs[i]) == 0);
             if (!spawned[i]) {
                 zstd_frame_worker(&jobs[i]);
             }
         }
+        if (has_pattr) pthread_attr_destroy(&pattr);
         zstd_frame_worker(&jobs[0]);
-        int all_ok = jobs[0].ok;
         for (int i = 1; i < nframes; i++) {
             if (spawned[i]) pthread_join(threads[i], NULL);
+        }
+#endif
+        int all_ok = 1;
+        for (int i = 0; i < nframes; i++) {
             if (!jobs[i].ok) all_ok = 0;
         }
         int rc = -1;
         if (all_ok) {
-            rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len,
-                                          (const uint8_t *)exbuf, dp, bcj_kind);
+#ifdef GOAPE_USE_CAPE
+            if (jobs[0].ex_fused) {
+                size_t total_w = 0;
+                for (int i = 0; i < nframes; i++) total_w += jobs[i].written;
+                rc = (total_w == out_len) ? 0 : -1;
+            } else
+#endif
+            {
+                rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len,
+                                              (const uint8_t *)exbuf, dp, bcj_kind);
+            }
         }
         munmap(exbuf, dp);
         return rc;
@@ -918,28 +1170,49 @@ static int decompress_zstd_buf(
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = out + jobs[i].dst_off;
         }
+#ifdef GOAPE_USE_CAPE
+        run_cape_pool(jobs, nframes, cape_states, (bcj_kind != GOAPE_BCJ_NONE && nframes >= 2 && jobs[0].dst_off == 0));
+        int all_ok = 1;
+        for (int i = 0; i < nframes; i++) {
+            if (!jobs[i].ok) all_ok = 0;
+        }
+        return all_ok ? 0 : -1;
+#else
         if (nframes == 1) {
             zstd_frame_worker(&jobs[0]);
             return jobs[0].ok ? 0 : -1;
         }
         pthread_t threads[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
+        pthread_attr_t pattr;
+        int has_pattr = (pthread_attr_init(&pattr) == 0);
+        if (has_pattr) {
+            pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+            pthread_attr_setstacksize(&pattr, 65536);
+        }
         for (int i = 1; i < nframes; i++) {
-            spawned[i] = (pthread_create(&threads[i], NULL, zstd_frame_worker, &jobs[i]) == 0);
+            spawned[i] = (pthread_create(&threads[i], has_pattr ? &pattr : NULL, zstd_frame_worker, &jobs[i]) == 0);
             if (!spawned[i]) {
                 zstd_frame_worker(&jobs[i]);
             }
         }
+        if (has_pattr) pthread_attr_destroy(&pattr);
         zstd_frame_worker(&jobs[0]);
+        if (jobs[0].ok && bcj_kind != GOAPE_BCJ_NONE && jobs[0].dst_off == 0) {
+            pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+        }
         int all_ok = jobs[0].ok;
         for (int i = 1; i < nframes; i++) {
             if (spawned[i]) pthread_join(threads[i], NULL);
             if (!jobs[i].ok) all_ok = 0;
         }
         return all_ok ? 0 : -1;
+#endif
     }
 
-#ifdef GOAPE_USE_LZMA
+#ifdef GOAPE_USE_CAPE
+    return -1;
+#elif defined(GOAPE_USE_LZMA)
     return -1;
 #else
     ZSTD_DCtx *dctx = ZSTD_initStaticDCtx(g_dctx_buf[0], sizeof(g_dctx_buf[0]));
@@ -1005,7 +1278,19 @@ static uint8_t *decompress_zstd_rec(
         }
     }
 
-    void *out = mmap(NULL, (size_t)e->raw, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    size_t alloc_sz = (size_t)e->raw;
+    if (depth == 0) {
+        long ps = sysconf(_SC_PAGESIZE);
+        size_t psz = (ps > 0) ? (size_t)ps : 16384;
+        size_t extra = (64u << 20);
+        size_t res = align_up(alloc_sz, psz) + extra;
+        if (res > alloc_sz) alloc_sz = res;
+    }
+    void *out = mmap(NULL, alloc_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (out == MAP_FAILED && alloc_sz != (size_t)e->raw) {
+        alloc_sz = (size_t)e->raw;
+        out = mmap(NULL, alloc_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    }
     if (out == MAP_FAILED) {
         if (dict_alloc) munmap(dict_alloc, dict_alloc_len);
         return MAP_FAILED;
@@ -1014,9 +1299,10 @@ static uint8_t *decompress_zstd_rec(
     int rc = decompress_zstd_buf((uint8_t *)out, (size_t)e->raw, fbytes + e->off, (size_t)e->len, dict_ptr, dict_len, bcj, exdiff);
     if (dict_alloc) munmap(dict_alloc, dict_alloc_len);
     if (rc != 0) {
-        munmap(out, (size_t)e->raw);
+        munmap(out, alloc_sz);
         return MAP_FAILED;
     }
+    if (depth == 0) g_last_decomp_cap = alloc_sz;
     return (uint8_t *)out;
 }
 
@@ -1024,8 +1310,45 @@ static uint8_t *decompress_zstd_entry(int sfd, uint64_t file_size, const struct 
     void *file_map = mmap(NULL, (size_t)file_size, PROT_READ, MAP_PRIVATE, sfd, 0);
     if (file_map == MAP_FAILED) return MAP_FAILED;
     uint8_t *out = decompress_zstd_rec((const uint8_t *)file_map, file_size, e, hdr, hdr_len, bcj_kind, 0);
+#ifdef GOAPE_USE_CAPE
+    if (g_cape_states) {
+        munmap(g_cape_states, g_cape_states_bytes);
+        g_cape_states = NULL;
+        g_cape_states_bytes = 0;
+    }
+#endif
     munmap(file_map, (size_t)file_size);
     return out;
+}
+
+#define MAX_SEG_READ_CHUNKS 64
+#define MAX_SEG_READ_WORKERS 4
+
+struct seg_read_chunk {
+    void    *dst;
+    uint64_t off;
+    size_t   len;
+};
+
+struct seg_read_pool {
+    const struct payload_src *src;
+    struct seg_read_chunk     chunks[MAX_SEG_READ_CHUNKS];
+    int                       nchunks;
+    int                       next_idx;
+    int                       err;
+};
+
+static void *seg_read_worker(void *arg) {
+    struct seg_read_pool *pool = (struct seg_read_pool *)arg;
+    for (;;) {
+        int idx = __atomic_fetch_add(&pool->next_idx, 1, __ATOMIC_RELAXED);
+        if (idx >= pool->nchunks) break;
+        if (src_read(pool->src, pool->chunks[idx].dst, pool->chunks[idx].len, pool->chunks[idx].off) != 0) {
+            __atomic_store_n(&pool->err, 1, __ATOMIC_RELAXED);
+            break;
+        }
+    }
+    return NULL;
 }
 
 /*
@@ -1148,6 +1471,15 @@ static int exec_macho_in_memory(
                         tlv_bss_vm = secs[s].addr;
                         tlv_bss_size = secs[s].size;
                     }
+                    if ((secs[s].flags & (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS)) &&
+                        secs[s].size > 0 && secs[s].addr >= sc->vmaddr &&
+                        secs[s].addr - sc->vmaddr <= sc->vmsize &&
+                        secs[s].size <= sc->vmsize - (secs[s].addr - sc->vmaddr)) {
+                        uint64_t rs = secs[s].addr - sc->vmaddr;
+                        uint64_t re = rs + secs[s].size;
+                        if (si->ic_end == 0 || rs < si->ic_start) si->ic_start = rs;
+                        if (re > si->ic_end) si->ic_end = re;
+                    }
                 }
             }
             nsegs++;
@@ -1233,74 +1565,189 @@ static int exec_macho_in_memory(
     if (!has_dyld_info && !has_chained_fixups) goto fail_cmds;
 
     size_t span = (size_t)(max_vm - min_vm);
-    void *base = mmap(NULL, span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (base == MAP_FAILED) goto fail_cmds;
-
-    uintptr_t base_addr = (uintptr_t)base;
-    int64_t slide = (int64_t)(base_addr - min_vm);
-
-    size_t src_aligned_len = src->mem ? align_up(src->len, pagesz) : 0;
-    for (int i = 0; i < nsegs; i++) {
-        if (segs[i].is_pagezero || segs[i].vmsize == 0) continue;
-        uintptr_t seg_addr = base_addr + (uintptr_t)(segs[i].vmaddr - min_vm);
-        size_t map_sz = align_up(segs[i].vmsize, pagesz);
-        if ((seg_addr & (pagesz - 1)) != 0 || seg_addr + map_sz > base_addr + span) {
-            goto fail_unmap;
-        }
-
-        int remapped = 0;
-        if (src->mem && segs[i].filesize > 0 &&
-            (segs[i].fileoff & (pagesz - 1)) == 0 &&
-            segs[i].fileoff <= src->len &&
-            segs[i].filesize <= src->len - segs[i].fileoff) {
-            size_t file_pages = align_up(segs[i].filesize, pagesz);
-            if (file_pages <= map_sz && segs[i].fileoff + file_pages <= src_aligned_len) {
-                /* Always use copy=TRUE (CoW) so src->mem is never mutated in-place if we fall back to cache execv(). */
-                mach_vm_address_t target = (mach_vm_address_t)seg_addr;
-                vm_prot_t cur_prot = 0, max_prot = 0;
-                kern_return_t kr = mach_vm_remap(
-                    mach_task_self(), &target, (mach_vm_size_t)file_pages, 0,
-                    VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
-                    mach_task_self(), (mach_vm_address_t)((uintptr_t)src->mem + segs[i].fileoff),
-                    TRUE, &cur_prot, &max_prot, VM_INHERIT_DEFAULT
-                );
-                int need_exec = (segs[i].initprot & VM_PROT_EXECUTE) != 0;
-                if (kr == KERN_SUCCESS && (!need_exec || (max_prot & VM_PROT_EXECUTE))) {
-                    if (segs[i].filesize < file_pages) {
-                        memset((void *)(seg_addr + (size_t)segs[i].filesize), 0, file_pages - (size_t)segs[i].filesize);
-                    }
-                    if (map_sz > file_pages) {
-                        void *bm = mmap((void *)(seg_addr + file_pages), map_sz - file_pages,
-                                        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
-                        if (bm == MAP_FAILED) goto fail_unmap;
-                    }
-                    remapped = 1;
-                }
+    int in_place = 0;
+    if (src->mem && mem_to_unmap == src->mem && span <= g_last_decomp_cap) {
+        in_place = 1;
+        uint64_t prev_fo = 0;
+        int seen_seg = 0;
+        for (int i = 0; i < nsegs; i++) {
+            if (segs[i].is_pagezero || segs[i].vmsize == 0) continue;
+            uint64_t vm_off = segs[i].vmaddr - min_vm;
+            size_t map_sz = align_up(segs[i].vmsize, pagesz);
+            if ((vm_off & (pagesz - 1)) != 0 || vm_off + map_sz > span) {
+                in_place = 0; break;
             }
-        }
-
-        if (!remapped) {
-            void *m = mmap((void *)seg_addr, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
-            if (m == MAP_FAILED) goto fail_unmap;
             if (segs[i].filesize > 0) {
-                if (src_read(src, (void *)seg_addr, (size_t)segs[i].filesize, segs[i].fileoff) != 0) {
-                    goto fail_unmap;
+                if (vm_off < segs[i].fileoff || (seen_seg && segs[i].fileoff < prev_fo)) {
+                    in_place = 0; break;
                 }
+                prev_fo = segs[i].fileoff;
+                seen_seg = 1;
             }
         }
-        segs[i].mapped_addr = seg_addr;
-        segs[i].mapped_size = map_sz;
     }
 
     void *handles[MAX_DYLIBS];
     memset(handles, 0, sizeof(handles));
-    for (int i = 0; i < ndylibs; i++) {
-        void *h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_NOLOAD);
-        if (!h) {
-            h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_GLOBAL);
+    void *base = NULL;
+    uintptr_t base_addr = 0;
+    int64_t slide = 0;
+
+    if (in_place) {
+        /* Resolve dylibs BEFORE mutating mem_to_unmap in-place so fallback stays intact. */
+        for (int i = 0; i < ndylibs; i++) {
+            if (strcmp(dylibs[i].path, "/usr/lib/libSystem.B.dylib") == 0) {
+                handles[i] = RTLD_DEFAULT;
+                continue;
+            }
+            void *h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_NOLOAD);
+            if (!h) {
+                h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_GLOBAL);
+            }
+            if (!h && !dylibs[i].weak) goto fail_cmds;
+            handles[i] = h;
         }
-        if (!h && !dylibs[i].weak) goto fail_unmap;
-        handles[i] = h;
+        base = mem_to_unmap;
+        base_addr = (uintptr_t)base;
+        slide = (int64_t)(base_addr - min_vm);
+        /* Walk segments in reverse order so __LINKEDIT shifts past __DATA BSS
+         * without touching __TEXT / __DATA_CONST / __DATA (0 memcpy, 0 page faults!). */
+        for (int i = nsegs - 1; i >= 0; i--) {
+            if (segs[i].is_pagezero || segs[i].vmsize == 0) continue;
+            uint64_t vm_off = segs[i].vmaddr - min_vm;
+            uintptr_t seg_addr = base_addr + (uintptr_t)vm_off;
+            size_t map_sz = align_up(segs[i].vmsize, pagesz);
+            if (segs[i].filesize > 0 && vm_off != segs[i].fileoff) {
+                memmove((void *)seg_addr, (const void *)(base_addr + (uintptr_t)segs[i].fileoff), (size_t)segs[i].filesize);
+            }
+            if (map_sz > segs[i].filesize) {
+                size_t zstart = (size_t)vm_off + (size_t)segs[i].filesize;
+                size_t zend = (size_t)vm_off + map_sz;
+                if (zend > src->len) zend = (size_t)src->len;
+                if (zend > zstart) {
+                    memset((void *)(base_addr + zstart), 0, zend - zstart);
+                }
+            }
+            segs[i].mapped_addr = seg_addr;
+            segs[i].mapped_size = map_sz;
+        }
+        if (g_last_decomp_cap > span) {
+            munmap((uint8_t *)base + span, g_last_decomp_cap - span);
+        }
+        g_last_decomp_cap = 0;
+        mem_to_unmap = NULL;
+        mem_to_unmap_len = 0;
+    } else {
+        base = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (base == MAP_FAILED) goto fail_cmds;
+        base_addr = (uintptr_t)base;
+        slide = (int64_t)(base_addr - min_vm);
+
+        struct seg_read_pool rpool;
+        rpool.src = src;
+        rpool.nchunks = 0;
+        rpool.next_idx = 0;
+        rpool.err = 0;
+
+        for (int i = 0; i < nsegs; i++) {
+            if (segs[i].is_pagezero || segs[i].vmsize == 0) continue;
+            uintptr_t seg_addr = base_addr + (uintptr_t)(segs[i].vmaddr - min_vm);
+            size_t map_sz = align_up(segs[i].vmsize, pagesz);
+            if ((seg_addr & (pagesz - 1)) != 0 || seg_addr + map_sz > base_addr + span) {
+                goto fail_unmap;
+            }
+            segs[i].mapped_addr = seg_addr;
+            segs[i].mapped_size = map_sz;
+            if (segs[i].filesize == 0) continue;
+
+            /* Zero-copy file-backed MAP_PRIVATE for page-aligned non-executable segments
+             * (__DATA_CONST, __DATA, __LINKEDIT): demand-paged with 0 copy and 0 faults on untouched pages. */
+            if (src->mem == NULL && !(segs[i].initprot & VM_PROT_EXECUTE) &&
+                ((src->file_off + segs[i].fileoff) & (pagesz - 1)) == 0) {
+                size_t fm_sz = align_up(segs[i].filesize, pagesz);
+                int want_w = (segs[i].initprot & VM_PROT_WRITE) || (fm_sz > segs[i].filesize);
+                void *fm = mmap((void *)seg_addr, fm_sz,
+                                PROT_READ | (want_w ? PROT_WRITE : 0),
+                                MAP_PRIVATE | MAP_FIXED, src->sfd,
+                                (off_t)(src->file_off + segs[i].fileoff));
+                if (fm == (void *)seg_addr) {
+                    if (fm_sz > segs[i].filesize) {
+                        memset((uint8_t *)seg_addr + segs[i].filesize, 0, fm_sz - (size_t)segs[i].filesize);
+                    }
+                    continue;
+                }
+            }
+
+            /* Queue remaining segments (e.g. __TEXT) into parallel pread chunks. */
+            size_t rem = (size_t)segs[i].filesize;
+            uint64_t off = segs[i].fileoff;
+            uint8_t *dst = (uint8_t *)seg_addr;
+            size_t csz = 512u * 1024u;
+            while (rem > 0) {
+                size_t take = rem;
+                if (take > csz && rpool.nchunks + 1 < MAX_SEG_READ_CHUNKS) take = csz;
+                rpool.chunks[rpool.nchunks].dst = dst;
+                rpool.chunks[rpool.nchunks].off = off;
+                rpool.chunks[rpool.nchunks].len = take;
+                rpool.nchunks++;
+                dst += take;
+                off += take;
+                rem -= take;
+            }
+        }
+
+        /* Overlap parallel segment pread with dlopen() of external frameworks! */
+        int has_ext_dylib = 0;
+        for (int i = 0; i < ndylibs; i++) {
+            if (strcmp(dylibs[i].path, "/usr/lib/libSystem.B.dylib") != 0) {
+                has_ext_dylib = 1;
+                break;
+            }
+        }
+        pthread_t rthreads[MAX_SEG_READ_WORKERS];
+        int rspawned[MAX_SEG_READ_WORKERS];
+        int nw = 0;
+        if (rpool.nchunks > 1 || (rpool.nchunks == 1 && has_ext_dylib)) {
+            nw = has_ext_dylib ? rpool.nchunks : (rpool.nchunks - 1);
+            if (nw > MAX_SEG_READ_WORKERS) nw = MAX_SEG_READ_WORKERS;
+            pthread_attr_t pattr;
+            int has_pattr = (pthread_attr_init(&pattr) == 0);
+            if (has_pattr) {
+                pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+                pthread_attr_setstacksize(&pattr, 65536);
+            }
+            for (int i = 0; i < nw; i++) {
+                rspawned[i] = (pthread_create(&rthreads[i], has_pattr ? &pattr : NULL, seg_read_worker, &rpool) == 0);
+            }
+            if (has_pattr) pthread_attr_destroy(&pattr);
+        }
+
+        int dl_fail = 0;
+        for (int i = 0; i < ndylibs; i++) {
+            if (strcmp(dylibs[i].path, "/usr/lib/libSystem.B.dylib") == 0) {
+                handles[i] = RTLD_DEFAULT;
+                continue;
+            }
+            void *h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_NOLOAD);
+            if (!h) {
+                h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_GLOBAL);
+            }
+            if (!h && !dylibs[i].weak) {
+                dl_fail = 1;
+                break;
+            }
+            handles[i] = h;
+        }
+
+        if (!dl_fail && rpool.nchunks > 0) {
+            seg_read_worker(&rpool);
+        }
+        for (int i = 0; i < nw; i++) {
+            if (rspawned[i]) pthread_join(rthreads[i], NULL);
+        }
+        if (dl_fail || __atomic_load_n(&rpool.err, __ATOMIC_RELAXED)) {
+            goto fail_unmap;
+        }
     }
 
     if (has_dyld_info) {
@@ -1379,7 +1826,12 @@ static int exec_macho_in_memory(
             goto fail_unmap;
         }
         if (prot & PROT_EXEC) {
-            sys_icache_invalidate((void *)segs[i].mapped_addr, segs[i].mapped_size);
+            if (segs[i].ic_end > segs[i].ic_start && segs[i].ic_end <= segs[i].mapped_size) {
+                sys_icache_invalidate((void *)(segs[i].mapped_addr + (size_t)segs[i].ic_start),
+                                      (size_t)(segs[i].ic_end - segs[i].ic_start));
+            } else {
+                sys_icache_invalidate((void *)segs[i].mapped_addr, segs[i].mapped_size);
+            }
         }
     }
 
@@ -1433,6 +1885,7 @@ static int exec_macho_in_memory(
 
 fail_unmap:
     munmap(base, span);
+    if (in_place) _exit(125);
 fail_cmds:
     free(cmds);
     return -1;
@@ -1584,31 +2037,33 @@ int main(int argc, char **argv) {
     } else if (e.comp == GOAPE_ACTIVE_COMP && has_stat) {
         decomp = decompress_zstd_entry(sfd, file_size, &e, hdr, (size_t)n, bcj_kind);
         if (decomp != MAP_FAILED) {
+            size_t dcap = g_last_decomp_cap ? g_last_decomp_cap : (size_t)e.raw;
             struct payload_src src = { -1, 0, decomp, e.raw };
-            exec_macho_in_memory(&src, sfd, decomp, (size_t)e.raw, self_path, child_argc, child_argv);
+            exec_macho_in_memory(&src, sfd, decomp, dcap, self_path, child_argc, child_argv);
         } else {
             decomp = NULL;
         }
     }
 
+    size_t decomp_unmap_sz = g_last_decomp_cap ? g_last_decomp_cap : (size_t)e.raw;
     /* Fallback path: cached execv() (used for gzip warm hits, Rosetta 2 cross-arch, non-PIE, ObjC/C++ ctors). */
     char dst[1024];
     int dn = snprintf(dst, sizeof(dst), "%s/%s", cache_dir, e.hash);
     if (dn <= 0 || (size_t)dn >= sizeof(dst)) {
-        if (decomp) munmap(decomp, (size_t)e.raw);
+        if (decomp) munmap(decomp, decomp_unmap_sz);
         close(sfd);
         return 125;
     }
 
     if (access(dst, X_OK) == 0) {
-        if (decomp) munmap(decomp, (size_t)e.raw);
+        if (decomp) munmap(decomp, decomp_unmap_sz);
         close(sfd);
         execv(dst, child_argv);
         return 126;
     }
 
     if (e.comp == GOAPE_COMP_GZIP || !has_stat) {
-        if (decomp) munmap(decomp, (size_t)e.raw);
+        if (decomp) munmap(decomp, decomp_unmap_sz);
         close(sfd);
         return 125;
     }
@@ -1621,13 +2076,13 @@ int main(int argc, char **argv) {
     char tmp[1024];
     int tn = snprintf(tmp, sizeof(tmp), "%s/.t.%d", cache_dir, (int)getpid());
     if (tn <= 0 || (size_t)tn >= sizeof(tmp)) {
-        if (decomp) munmap(decomp, (size_t)e.raw);
+        if (decomp) munmap(decomp, decomp_unmap_sz);
         close(sfd);
         return 125;
     }
 
     int wrc = write_payload_to_path(sfd, file_size, &e, decomp, tmp);
-    if (decomp) munmap(decomp, (size_t)e.raw);
+    if (decomp) munmap(decomp, decomp_unmap_sz);
     close(sfd);
 
     if (wrc != 0 || rename(tmp, dst) != 0) {
