@@ -377,7 +377,7 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	// private per-host cache on Linux), falling back to a single `uname -sm` fork.
 	if fastShellWarm {
 		b.WriteString("um=;hn=\ncase ${MACHTYPE:-} in arm64*darwin*)um='Darwin arm64';;x86_64*darwin*)um='Darwin x86_64';;esac\n")
-		b.WriteString("[ \"$um\" ]||! [ -r /proc/sys/kernel/hostname ]||{ read hn</proc/sys/kernel/hostname&&[ \"$c\" ]&&read um<\"$c/.u-$hn\" 2>/dev/null;}\n")
+		b.WriteString("[ \"$um\" ]||! [ -r /proc/sys/kernel/hostname ]||{ read hn</proc/sys/kernel/hostname&&[ \"$c\" ]&&[ -r \"$c/.u-$hn\" ]&&read um<\"$c/.u-$hn\";}\n")
 		b.WriteString("[ \"$um\" ]||um=$(uname -sm)\n")
 	} else {
 		b.WriteString("um=$(uname -sm)\n")
