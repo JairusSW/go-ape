@@ -89,6 +89,20 @@ func ParseCompression(s string) (Compression, error) {
 	}
 }
 
+// ParseCompressionLevel validates a compression level string ("fast", "default", "best", or "1"-"3").
+func ParseCompressionLevel(s string) (int, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "default", "balanced", "2":
+		return 2, nil
+	case "fast", "1":
+		return 1, nil
+	case "best", "max", "3":
+		return 3, nil
+	default:
+		return 0, fmt.Errorf("unsupported compression level %q (want: fast, default, best, or 1-3)", s)
+	}
+}
+
 // Target identifies a GOOS/GOARCH pair.
 type Target struct {
 	OS   string `json:"os"`
@@ -126,6 +140,9 @@ type Asset struct {
 type Options struct {
 	// Compression selects cape (default), zstd, lzma, gzip, or none for payloads.
 	Compression Compression
+	// CompressionLevel tunes CAPE compression speed vs ratio:
+	// 0 or 2 = default (CAPE v3 balanced), 1 = fast (~3x faster builds), 3 = best (max compression).
+	CompressionLevel int
 	// NoControlFlags disables the --assimilate and --go-ape-info bootstrapper flags
 	// so every argument is always forwarded verbatim to the Go binary.
 	NoControlFlags bool
@@ -305,7 +322,7 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 	// (all offsets/sizes in the stub are fixed-width), so Pass 1 can run BEFORE compression and
 	// produce the immutable Windows PE section slice used as the zero-cost amd64 Zstd dictionary!
 	compressWinPE := winPayload != nil && isNativeComp(comp) && !opts.NoLoader && !opts.FastWindows &&
-		winPayload.Arch == "amd64" && len(winPayload.Data) > (256<<10)
+		(winPayload.Arch == "amd64" || winPayload.Arch == "arm64") && len(winPayload.Data) > (256<<10)
 
 	prepared := make([]preparedUnixPayload, 0, len(unixPayloads)+1)
 	digestHasher := sha256.New()
@@ -348,9 +365,10 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 
 		spec, hasLdr := loaderForTargetComp(p.OS, p.Arch, comp)
 		useLdr := hasLdr && !opts.NoLoader && (isNativeComp(comp) || comp == CompressionNone)
+		winSecondaryNative := p.OS == "windows" && p.Arch == "arm64" && compressWinPE && isNativeComp(comp)
 
 		targetComp := comp
-		if isNativeComp(targetComp) && !useLdr {
+		if isNativeComp(targetComp) && !useLdr && !winSecondaryNative {
 			// Targets without a native loader (e.g. OpenBSD/NetBSD/riscv64/386 or --no-loader)
 			// automatically use portable gzip so they run out-of-the-box via POSIX /bin/sh.
 			targetComp = CompressionGzip
@@ -368,16 +386,20 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 			zipPath += ".cape"
 		}
 
+		role := "unix"
+		if winSecondaryNative {
+			role = "pe-" + string(targetComp)
+		}
 		item := preparedUnixPayload{
 			os:               p.OS,
 			arch:             p.Arch,
-			role:             "unix",
+			role:             role,
 			zipPath:          zipPath,
 			rawData:          p.Data,
 			rawSHA256:        rawHex,
 			uncompressedSize: int64(len(p.Data)),
 			compression:      targetComp,
-			hasLoader:        useLdr,
+			hasLoader:        useLdr || winSecondaryNative,
 			dictBaseIdx:      dictBaseNone,
 		}
 		if useLdr {
@@ -436,9 +458,9 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 	if winPayload != nil {
 		peSrc := winPayload.Data
 		if compressWinPE {
-			ldrPE, err := windowsAMD64LoaderPE(comp)
+			ldrPE, err := windowsLoaderPE(winPayload.Arch, comp)
 			if err != nil {
-				return nil, nil, fmt.Errorf("ape: load windows/amd64 self-extractor: %w", err)
+				return nil, nil, fmt.Errorf("ape: load windows/%s self-extractor: %w", winPayload.Arch, err)
 			}
 			peSrc = ldrPE
 		}
@@ -460,7 +482,7 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 	if compressWinPE {
 		rawPEDictArch = "" // Windows PE is itself compressed in prepared[0], not raw at offset 0
 	}
-	if err := compressPreparedPayloads(prepared, prefix, rawPEDictArch, peRawBase, peSize); err != nil {
+	if err := compressPreparedPayloads(prepared, prefix, rawPEDictArch, peRawBase, peSize, opts.CompressionLevel); err != nil {
 		return nil, nil, err
 	}
 
@@ -541,7 +563,7 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 
 const maxZstdDictBytes = 32 << 20 // 32 MiB cap keeps runtime RAM and windowLog bounded
 
-func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, winArch string, peRawBase uint32, peSize int64) error {
+func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, winArch string, peRawBase uint32, peSize int64, compLevel int) error {
 	var peDict []byte
 	if winArch != "" && int64(peRawBase) < peSize && peSize <= int64(len(prefix)) {
 		peDict = prefix[peRawBase:peSize]
@@ -706,7 +728,7 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 				case CompressionLZMA:
 					plain, err = lzmaBytes(src)
 				case CompressionCape:
-					plain, err = capeBytes(src, nil, isARM64)
+					plain, err = capeBytesLevel(src, nil, isARM64, compLevel)
 				default:
 					plain, err = zstdBytes(src, nil)
 				}
@@ -769,7 +791,7 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 						}
 					}
 					if isCape && c.crossArch {
-						if delta, err := capeBytes(src, c.dict, isARM64); err == nil && len(delta) < len(best) {
+						if delta, err := capeBytesLevel(src, c.dict, isARM64, compLevel); err == nil && len(delta) < len(best) {
 							best = delta
 							bestBaseIdx = c.baseIdx
 							bestDictLen = len(c.dict)
@@ -783,7 +805,7 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 						case CompressionLZMA:
 							exd, err = exdiffCompressLZMA(c.sidx, src)
 						case CompressionCape:
-							exd, err = exdiffCompressCape(c.sidx, src, isARM64)
+							exd, err = exdiffCompressCapeLevel(c.sidx, src, isARM64, compLevel)
 						default:
 							exd, err = exdiffCompress(c.sidx, src)
 						}

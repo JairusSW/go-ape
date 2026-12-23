@@ -177,9 +177,9 @@ h1,h2,h3,h4,th,button,.btn,.brand,.px,.px a,.toc b,.pick .bar span,.os b,.want s
   <h1>Getting started</h1>
   <p class="lede">Install it, build something, copy it to another machine.</p>
   <h2>Install</h2>
-  <p>You need Go 1.22 or newer.</p>
-  <div data-code="sh">go install github.com/JairusSW/go-ape/cmd/go-ape@latest</div>
-  <p>No Go around? Grab <code>go-ape.com</code> from the <a href="https://github.com/JairusSW/go-ape/releases">releases page</a>. It's built with itself.</p>
+  <p>Pick your favorite way. Every method installs <code>go-ape</code> into <code>~/.go-ape/bin</code> (or <code>%USERPROFILE%\.go-ape\bin</code> on Windows) and adds it to your <code>PATH</code>.</p>
+  <div class="code" id="inst"><header><span></span></header><pre></pre></div>
+  <p>Want a specific version? Set <code>GOAPE_VERSION=v0.3.0</code> (or pass <code>@v0.3.0</code> to <code>go run</code> / <code>go install</code>). You can also download a release archive or the universal <code>go-ape.com</code> directly from the <a href="https://github.com/JairusSW/go-ape/releases">releases page</a>.</p>
   <h2>Write a program</h2>
   <p>Any Go program works. Here's a small one that says where it's running.</p>
   <div data-code="go" data-name="main.go">package main
@@ -207,8 +207,14 @@ go-ape build -o hello.com .</div>
   <h1>Pick platforms</h1>
   <p class="lede">You get the usual five by default. Click to add or drop some, then copy the command.</p>
   <div class="pick"><div class="bar"><span id="count" aria-live="polite"></span><button class="btn alt" data-set="default">usual five</button><button class="btn alt" data-set="wide">most of them</button><button class="btn alt" data-set="nowin">all but Windows</button></div><div id="oses"></div><div class="code"><header><span>your command</span><button data-copy>copy</button></header><pre id="cmd" aria-live="polite"></pre></div></div>
-  <h2>Only one Windows build fits</h2>
-  <p>Windows reads the very start of the file, and there's only one start. Pick <code>amd64</code> unless you have a reason not to: it also runs on ARM PCs, through Windows' own emulation.</p><p>It also limits what else fits: about a dozen builds. Need more? Leave Windows out and all the rest go in one file.</p>
+  <h2>Windows x64 and ARM64</h2>
+  <p>You can pick <code>windows/amd64</code>, <code>windows/arm64</code>, or <b>both</b> in the same <code>.com</code> file.</p>
+  <ul>
+    <li><b><code>windows/amd64</code> only (default):</b> runs natively on x64 and through Windows' Prism emulator on ARM64 PCs.</li>
+    <li><b><code>windows/arm64</code> only:</b> uses the native ARM64 PE64 in-memory loader (zero disk writes).</li>
+    <li><b>Both together:</b> x64 runs in-RAM with zero disk writes; on ARM64 Windows the loader detects ARM64, unpacks and caches the native <code>windows/arm64</code> build in <code>%LOCALAPPDATA%\go-ape</code>, and runs it natively.</li>
+  </ul>
+  <p>Including Windows leaves limited header room at the start of the file (about a dozen targets). Need more? Leave Windows out and all the rest go in one file.</p>
   <h2>Leaving Windows out</h2>
   <p>If you don't need Windows, drop it. The file starts as a plain script instead, and launches a little faster on macOS and Linux.</p>
   <h2>Booting without an OS</h2>
@@ -252,6 +258,13 @@ data, err := fs.ReadFile(zfs, "assets/config.json")</div>
   <h2>How they compare</h2>
   <p>Up and to the right is better.</p>
   <div class="cw"><img class="chart lt" loading="lazy" width="880" height="490" src="../img/startup-light.svg" alt="Startup time against file size for each mode. For 0 to 5 MiB programs, cape averages 7.5 ms and 2.6 MiB; zstd 6.7 ms and 3.3 MiB; lzma 19.2 ms and 2.6 MiB."><img class="chart dk" loading="lazy" width="880" height="490" src="../img/startup-dark.svg" alt="Startup time against file size for each mode. For 0 to 5 MiB programs, cape averages 7.5 ms and 2.6 MiB; zstd 6.7 ms and 3.3 MiB; lzma 19.2 ms and 2.6 MiB."></div>
+  <h2>Faster builds or smaller files</h2>
+  <p>Tune CAPE's compression effort with <code>--level</code> (<code>fast</code>/<code>1</code>, <code>default</code>/<code>2</code>, <code>best</code>/<code>3</code>) or the <code>--fast</code> shorthand for ~3× faster dev builds.</p>
+  <div data-code="sh">go-ape build --fast -o app.com .
+go-ape build --level best --reproducible -o release.com .</div>
+  <h2>Benchmark startup</h2>
+  <p>Measure warm startup of your APE right next to the extracted native binary on this machine.</p>
+  <div data-code="sh">go-ape bench -n 10 app.com</div>
   <h2>Start even faster</h2>
   <h3>On macOS and Linux</h3>
   <p>With <code>--auto-assimilate</code>, the file swaps itself for the normal native build the first time it runs. After that there's nothing left to unpack, but that copy only works on that kind of machine.</p>
@@ -260,6 +273,135 @@ data, err := fs.ReadFile(zfs, "assets/config.json")</div>
   <h3>On your own Linux servers</h3>
   <p>Teach Linux to open these files directly, without going through a shell first.</p>
   <div data-code="sh">sudo go-ape install-binfmt</div>
+</article>
+
+<article id="p-cgo" data-t="Using CGO" hidden>
+  <h1>Using CGO</h1>
+  <p class="lede"><code>go-ape build</code> sets <code>CGO_ENABLED=0</code> by default so pure Go cross-compiles from one machine. When your program links C libraries, here's how to build it cleanly.</p>
+  <h2>Why CGO is different</h2>
+  <p>Go can compile pure Go for every OS and architecture out of the box. As soon as a package imports <code>"C"</code> (SQLite, DuckDB, SDL, OpenSSL, etc.), Go invokes a C compiler and links against target OS headers and libraries, which aren't bundled with Go.</p>
+  <p>You have two ways to handle this with <code>go-ape</code>:</p>
+  <ol>
+    <li><b>Build natively per OS (or in CI) and join with <code>go-ape pack</code></b> — works for every C library with zero cross-compiler setup.</li>
+    <li><b>Cross-compile from one machine with <code>zig cc</code></b> — great for Linux and Windows targets without VMs.</li>
+  </ol>
+  <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Only using CGO for SQLite or WebAssembly? Pure-Go drop-ins like <code>modernc.org/sqlite</code> and <code>wazero</code> let you keep single-command <code>go-ape build</code> with zero C toolchains.</p></div></div>
+
+  <h2>Tutorial: native builds + go-ape pack</h2>
+  <p>This is the most reliable workflow for any CGO project.</p>
+  <h3>1. Write a CGO program</h3>
+  <div data-code="go" data-name="main.go">package main
+
+/*
+#include &lt;stdint.h&gt;
+int64_t add_in_c(int64_t a, int64_t b) { return a + b; }
+*/
+import "C"
+
+import (
+	"fmt"
+	"runtime"
+)
+
+func main() {
+	fmt.Printf("cgo %s/%s: 20 + 22 = %d\n", runtime.GOOS, runtime.GOARCH, C.add_in_c(20, 22))
+}</div>
+
+  <h3>2. Build each OS natively</h3>
+  <p>Compile with <code>CGO_ENABLED=1</code> on each target OS. On Linux, link musl statically if you want one binary to run across every distro regardless of glibc version.</p>
+  <div data-code="sh"># On macOS (Apple Silicon)
+CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/app-darwin-arm64 .
+CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/app-darwin-amd64 .
+
+# On Linux (amd64)
+CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/app-linux-amd64 .
+
+# On Windows (amd64, with MinGW-w64 / gcc on PATH)
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/app-windows-amd64.exe .</div>
+
+  <h3>3. Pack into one APE and verify</h3>
+  <div data-code="sh" data-out="OK: app.com (go-ape-v1, 4 verified targets)">go-ape pack -o app.com \
+  --windows-amd64 dist/app-windows-amd64.exe \
+  --linux-amd64 dist/app-linux-amd64 \
+  --darwin-arm64 dist/app-darwin-arm64 \
+  --darwin-amd64 dist/app-darwin-amd64
+
+go-ape verify app.com</div>
+
+  <h3>Automating it in GitHub Actions</h3>
+  <p>Run a native build matrix across <code>ubuntu-latest</code>, <code>macos-latest</code>, and <code>windows-latest</code>, upload each binary as an artifact, then pack them in a final job:</p>
+  <div data-code="sh" data-name=".github/workflows/cgo-ape.yml">jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest,  goos: linux,   goarch: amd64, out: app-linux-amd64 }
+          - { os: macos-latest,   goos: darwin,  goarch: arm64, out: app-darwin-arm64 }
+          - { os: windows-latest, goos: windows, goarch: amd64, out: app-windows-amd64.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o "${{ matrix.out }}" .
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.out }}", path: "${{ matrix.out }}" }
+
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+      - run: |
+          ~/.go-ape/bin/go-ape pack -o app.com \
+            --windows-amd64 dist/app-windows-amd64.exe \
+            --linux-amd64 dist/app-linux-amd64 \
+            --darwin-arm64 dist/app-darwin-arm64
+          ~/.go-ape/bin/go-ape verify app.com</div>
+
+  <h2>Cross-compiling from one machine with Zig</h2>
+  <p>If you have <a href="https://ziglang.org/">Zig</a> installed, <code>zig cc</code> acts as a drop-in C cross-compiler for Linux (musl or glibc) and Windows (MinGW) from any host:</p>
+  <div data-code="sh"># Static musl Linux binaries (run on Alpine, Debian, RHEL, NixOS, etc.)
+CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+  CC="zig cc -target x86_64-linux-musl" \
+  go build -trimpath -ldflags="-s -w -linkmode external -extldflags -static" -o dist/app-linux-amd64 .
+
+CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
+  CC="zig cc -target aarch64-linux-musl" \
+  go build -trimpath -ldflags="-s -w -linkmode external -extldflags -static" -o dist/app-linux-arm64 .
+
+# Windows amd64 from macOS or Linux
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
+  CC="zig cc -target x86_64-windows-gnu" \
+  go build -trimpath -ldflags="-s -w" -o dist/app-windows-amd64.exe .</div>
+  <p>You can also drive per-target <code>CGO_ENABLED=1</code> and <code>CC</code> directly from Go using <code>builder.Options.TargetEnv</code>:</p>
+  <div data-code="go">res, err := builder.Build(ctx, builder.Options{
+	Output: "app.com",
+	Targets: []ape.Target{
+		{OS: "linux", Arch: "amd64"},
+		{OS: "windows", Arch: "amd64"},
+	},
+	TargetEnv: func(t ape.Target) ([]string, error) {
+		switch t.String() {
+		case "linux/amd64":
+			return []string{"CGO_ENABLED=1", "CC=zig cc -target x86_64-linux-musl"}, nil
+		case "windows/amd64":
+			return []string{"CGO_ENABLED=1", "CC=zig cc -target x86_64-windows-gnu"}, nil
+		default:
+			return nil, nil
+		}
+	},
+})</div>
+  <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>For macOS CGO targets, build on a Mac with Xcode Command Line Tools (Apple's SDK isn't redistributable with Zig).</p></div></div>
+
+  <h2>Runtime details &amp; gotchas</h2>
+  <ul>
+    <li><b>Linux dynamic binaries (glibc):</b> Dynamically linked ELFs (those with a <code>PT_INTERP</code>) automatically take go-ape's <code>memfd_create</code> + <code>execveat</code> path — still zero payload writes to disk. For distro-independent portability across older glibc or Alpine, link statically with musl as shown above.</li>
+    <li><b>macOS frameworks &amp; dylibs:</b> The in-memory Mach-O loader resolves system dylibs and chained fixups. If your C library loads companion <code>.dylib</code> files relative to <code>@executable_path</code>, pack with <code>--no-loader</code> so macOS launches from a real file path.</li>
+    <li><b>Windows DLLs:</b> Standard Windows system DLLs (<code>kernel32</code>, <code>msvcrt</code>, <code>ws2_32</code>, etc.) are resolved automatically by the PE64 loader. Statically link third-party C libraries (<code>.a</code> / <code>.lib</code>) so the APE stays a single self-contained file.</li>
+  </ul>
 </article>
 
 <article id="p-pack" data-t="Pack any binary" hidden>
@@ -338,7 +480,7 @@ fmt.Println(res.Output, res.Size)</div>
   <ol class="steps"><li><span>Your OS opens the file and sees something it knows. Windows finds a Windows program. macOS and Linux find a shell script.</span></li><li><span>That starts a small loader, which picks the right build for your machine.</span></li><li><span>The loader unpacks that build into memory and runs it. Your program is never written to disk.</span></li></ol>
   <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>That's Windows, macOS, and Linux and FreeBSD on <code>amd64</code> or <code>arm64</code>. Everywhere else, a small script unpacks the build into a cache folder first.</p></div></div>
   <h2>See it yourself</h2>
-  <div data-code="sh">go-ape inspect hello.com</div>
+  <div data-code="sh">go-ape inspect --tree hello.com</div>
   <p>The trick itself comes from Justine Tunney's <a href="https://jart.dev/ape.html">αcτµαlly pδrταblε εxεcµταblε</a>.</p>
 </article>
 
@@ -350,7 +492,7 @@ fmt.Println(res.Output, res.Size)</div>
 <script>{
 const $=s=>document.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const NAV=[['Start',['overview','getting-started']],['Guides',['platforms','files','speed','pack','library']],['Reference',['commands','runtime']],['Deep dive',['inside']]];
+const NAV=[['Start',['overview','getting-started']],['Guides',['platforms','files','speed','cgo','pack','library']],['Reference',['commands','runtime']],['Deep dive',['inside']]];
 const IDS=NAV.flatMap(g=>g[1]),name=i=>$('#p-'+i).dataset.t;
 
 /* code blocks */
@@ -359,13 +501,23 @@ const paint=(t,l)=>{let o='',i=0;for(const m of t.matchAll(RX[l])){const k=m[1]?
 $$('[data-code]').forEach(d=>{const t=d.textContent.trim(),l=d.dataset.code,out=d.dataset.out;d.className='code';d.innerHTML=`<header><span>${d.dataset.name||(l=='sh'?'terminal':'go')}</span><button data-copy>copy</button></header><pre>${paint(t,l)}${out?`\n<span class="c">${esc(out)}</span>`:''}</pre>`;d.dataset.text=t});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;const c=b.closest('.code');try{await navigator.clipboard.writeText(c.dataset.text);b.textContent='copied!'}catch{b.textContent='select it'}setTimeout(()=>b.textContent='copy',1500)});
 
+/* install tabs */
+const INST={
+  'macOS / Linux':'curl -fsSL https://go-ape.jairus.dev/install.sh | sh',
+  'Windows':'irm https://go-ape.jairus.dev/install.ps1 | iex',
+  'go run':'go run github.com/JairusSW/go-ape/cmd/go-ape@latest install',
+  'go install':'go install github.com/JairusSW/go-ape/cmd/go-ape@latest'
+};
+const inst=k=>{const c=$('#inst');c.dataset.text=INST[k];c.querySelector('header').innerHTML='<span></span>'+Object.keys(INST).map(x=>`<button aria-selected="${x==k}" role="tab" data-inst="${x}">${x}</button>`).join('')+'<button data-copy>copy</button>';c.querySelector('pre').innerHTML=paint(INST[k],'sh')};
+$('#inst').onclick=e=>{const k=e.target.dataset.inst;if(k){inst(k);$(`[data-inst="${k}"]`).focus()}};inst('macOS / Linux');
+
 /* run tabs */
 const RUN={macOS:['./hello.com','darwin/arm64'],Linux:['./hello.com','linux/amd64'],Windows:['.\\hello.com','windows/amd64']};
 const run=k=>{const c=$('#run');c.dataset.text=RUN[k][0];$('header',c);c.querySelector('header').innerHTML='<span></span>'+Object.keys(RUN).map(x=>`<button aria-selected="${x==k}" role="tab" data-run="${x}">${x}</button>`).join('');c.querySelector('pre').innerHTML=esc(RUN[k][0])+`\n<span class="c">hello from go-ape on ${RUN[k][1]}!</span>`};
 $('#run').onclick=e=>{const k=e.target.dataset.run;if(k){run(k);$(`[data-run=${k}]`).focus()}};run('macOS');
 
 /* home */
-$('#want').innerHTML=[['Build for more platforms','platforms','--os all'],['Ship files with my program','files','--asset'],['Make it smaller or faster','speed','--compress'],['Pack a Rust, Zig or C program','pack','go-ape pack'],['Build from my own Go code','library','goape.Build()'],['Look up a flag','commands','go-ape build'],['Know how on earth this works','inside','go-ape inspect']].map(([a,b,c])=>`<li><a href="#${b}"><span>${a}</span><code>${c}</code></a></li>`).join('');
+$('#want').innerHTML=[['Build for more platforms','platforms','--os all'],['Ship files with my program','files','--asset'],['Make it smaller or faster','speed','--compress'],['Use CGO & C libraries','cgo','CGO_ENABLED=1'],['Pack a Rust, Zig or C program','pack','go-ape pack'],['Build from my own Go code','library','goape.Build()'],['Look up a flag','commands','go-ape build'],['Know how on earth this works','inside','go-ape inspect --tree']].map(([a,b,c])=>`<li><a href="#${b}"><span>${a}</span><code>${c}</code></a></li>`).join('');
 
 /* platform picker */
 const OS={Windows:['windows','amd64 arm64'],macOS:['darwin','arm64 amd64'],Linux:['linux','amd64 arm64 riscv64 386 arm ppc64le ppc64 s390x loong64'],FreeBSD:['freebsd','amd64 arm64 riscv64 386 arm'],OpenBSD:['openbsd','amd64 arm64 riscv64 386 arm'],NetBSD:['netbsd','amd64 arm64 386 arm'],'No OS':['','bios']};
@@ -377,11 +529,11 @@ const pick=()=>{$$('.chip').forEach(c=>c.setAttribute('aria-pressed',on.has(c.da
 /* Windows leaves limited room at the start of the file; checked against real builds of 0.2 */
 const bios=on.has('bios'),full=!same(WIDE)&&l.some(k=>k.startsWith('windows'))&&n-bios>(bios?14:12);
 const t=!n?'# pick a platform first':full?"# too many to fit alongside Windows.\n# drop a few, or drop Windows.":'go-ape build '+(same(SETS.default)?'':same(WIDE)?'--os all --arch all ':same(SETS.unix)?'--targets unix ':`--targets ${l.join(',')} `)+'-o app.com .';$('#cmd').innerHTML=paint(t,'sh');$('#cmd').closest('.code').dataset.text=t};
-$('.pick').onclick=e=>{const k=e.target.dataset.k,s=e.target.dataset.set;if(s)on=new Set(SETS[s]);else if(k){if(on.has(k))on.delete(k);else{if(k.startsWith('windows'))['windows/amd64','windows/arm64'].forEach(x=>on.delete(x));on.add(k)}}else return;pick()};pick();
+$('.pick').onclick=e=>{const k=e.target.dataset.k,s=e.target.dataset.set;if(s)on=new Set(SETS[s]);else if(k){if(on.has(k))on.delete(k);else on.add(k)}else return;pick()};pick();
 
 /* commands */
-$('#cmds').innerHTML=[['build','Build a Go or TinyGo program into one file.'],['pack','Join builds you already have.'],['inspect','Show what is inside. Add <code>--json</code> for scripts.'],['verify','Check headers, offsets and checksums.'],['extract','Pull one build back out.'],['install-loader','Put the small loader in place ahead of time.'],['install-binfmt','Let Linux open these files without a shell.'],['uninstall-binfmt','Undo that.'],['version','Print the version.']].map(([a,b])=>`<tr><td><code>${a}</code></td><td>${b}</td></tr>`).join('');
-const FL=[['-o','file','Where to write the result. Named after your package if you skip it.'],['--os','list','windows, darwin, linux, freebsd, netbsd, openbsd, bios. Or default, unix, all.'],['--arch','list','amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64. Or default, or all, which means amd64, arm64 and riscv64.'],['--targets','list','Exact os/arch pairs. Use this or --os and --arch, not both.'],['--compress','mode','cape (default), zstd, lzma, gzip or none.'],['--asset','name=file','Put an extra file inside. Repeat for more.'],['--metadata','k=v','Attach a note to the file. Repeat for more.'],['--tinygo','','Build with TinyGo instead of Go.'],['--fast-windows','','Store the Windows build as is, so it starts right away. Bigger file.'],['--auto-assimilate','','Swap the file for the native build on its first macOS, Linux or BSD run.'],['--no-loader','','Unpack to a cache folder with a plain script instead of the small loader.'],['--no-control-flags','','Turn off --assimilate and --go-ape-info in the finished file.'],['--keep-symbols','','Keep debug symbols. They are stripped by default.'],['--bios','','Make the file bootable on an old PC.'],['--bios-message','text','What it says when it boots.'],['--bios-code','file','Your own boot code.'],['-j, --jobs','n','How many builds to run at once.'],['-v','','Say more while building.']];
+$('#cmds').innerHTML=[['build','Build a Go or TinyGo program into one file.'],['pack','Join builds you already have.'],['inspect','Show what is inside. Add <code>--tree</code> for delta chains or <code>--json</code> for scripts.'],['verify','Check headers, offsets and checksums.'],['extract','Pull one build back out.'],['bench','Benchmark warm startup of an APE vs extracted native binary.'],['install','Install <code>go-ape</code> into <code>~/.go-ape/bin</code> and add it to <code>PATH</code>.'],['install-loader','Put the small loader in place ahead of time.'],['install-binfmt','Let Linux open these files without a shell.'],['uninstall-binfmt','Undo that.'],['version','Print the version.']].map(([a,b])=>`<tr><td><code>${a}</code></td><td>${b}</td></tr>`).join('');
+const FL=[['-o','file','Where to write the result. Named after your package if you skip it.'],['--os','list','windows, darwin, linux, freebsd, netbsd, openbsd, bios. Or default, unix, all.'],['--arch','list','amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64. Or default, or all, which means amd64, arm64 and riscv64.'],['--targets','list','Exact os/arch pairs. Use this or --os and --arch, not both.'],['--compress','mode','cape (default), zstd, lzma, gzip or none.'],['--level','fast|default|best','CAPE compression effort (1=fast ~3× quicker builds, 2=default, 3=best).'],['--fast','','Shorthand for --level fast.'],['--reproducible','','Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps).'],['--asset','name=file','Put an extra file inside. Repeat for more.'],['--metadata','k=v','Attach a note to the file. Repeat for more.'],['--tinygo','','Build with TinyGo instead of Go.'],['--fast-windows','','Store the Windows build as is, so it starts right away. Bigger file.'],['--auto-assimilate','','Swap the file for the native build on its first macOS, Linux or BSD run.'],['--no-loader','','Unpack to a cache folder with a plain script instead of the small loader.'],['--no-control-flags','','Turn off --assimilate and --go-ape-info in the finished file.'],['--keep-symbols','','Keep debug symbols. They are stripped by default.'],['--bios','','Make the file bootable on an old PC.'],['--bios-message','text','What it says when it boots.'],['--bios-code','file','Your own boot code.'],['-j, --jobs','n','How many builds to run at once.'],['-v','','Say more while building.']];
 $('#flags').innerHTML=FL.map(([a,b,c])=>`<div class="flag"><code>${a}</code>${b?`<small>${b}</small>`:''}<p>${c}</p></div>`).join('');
 $('#flagq').oninput=e=>{const q=e.target.value.trim().toLowerCase();let n=0;$$('.flag').forEach(f=>{f.hidden=!f.textContent.toLowerCase().includes(q);n+=!f.hidden});$('#noflag').hidden=n>0};
 

@@ -13,14 +13,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/JairusSW/go-ape/ape"
 	"github.com/JairusSW/go-ape/builder"
@@ -58,6 +62,10 @@ func run(args []string) error {
 		return runVerify(args[1:])
 	case "extract":
 		return runExtract(args[1:])
+	case "bench":
+		return runBench(args[1:])
+	case "install":
+		return runInstall(args[1:])
 	case "install-loader":
 		return runInstallLoader(args[1:])
 	case "install-binfmt":
@@ -82,9 +90,11 @@ func printUsage(w *os.File) {
 Usage:
   go-ape build [flags] [packages]     Compile Go/TinyGo packages into a single APE (.com) binary
   go-ape pack  [flags]                Pack pre-built platform binaries into a single APE binary
-  go-ape inspect [--json] <file>      Display targets, sizes, and metadata of an APE binary
+  go-ape inspect [--json|--tree] <f>  Display targets, sizes, delta tree, and metadata of an APE binary
   go-ape verify <file>                Verify PE headers, PKZIP integrity, offsets, and SHA-256 digests
   go-ape extract <file> <os/arch>     Extract one native platform binary from an APE file
+  go-ape bench [flags] <file> [-- a]  Benchmark warm startup latency of an APE vs extracted native binary
+  go-ape install [--dir <path>]       Install go-ape into ~/.go-ape/bin and add it to PATH
   go-ape install-loader [dir]         Install shared native fast-loader for zero-fork cold starts
   go-ape install-binfmt [path]        Register go-ape native loader with Linux binfmt_misc (zero /bin/sh overhead)
   go-ape uninstall-binfmt             Unregister go-ape from Linux binfmt_misc
@@ -102,6 +112,9 @@ Build flags (all standard 'go build' flags like -tags, -ldflags, -gcflags, -trim
   --bios-message <text>             Custom message printed by the built-in BIOS boot stub (implies --bios)
   --tinygo                          Use TinyGo instead of standard Go
   --compress <mode>                 Payload compression: cape (default, fast + small), zstd, lzma, gzip, or none
+  --level <fast|default|best|1-3>   CAPE compression effort (fast/1: ~3x faster builds, default/2, best/3)
+  --fast                            Shorthand for --level fast
+  --reproducible                    Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP mtime)
   --asset <[zip=]file>              Bundle an extra file into the PKZIP overlay (repeatable; readable via zipfs)
   --metadata <k=v>                  Attach metadata key=value to .go-ape/manifest.json (repeatable)
   --no-loader                       Do not embed native fast-loader (uses portable POSIX shell extraction)
@@ -121,6 +134,8 @@ func runBuild(args []string) error {
 		archSpec       string
 		targetsSpec    string
 		compressSpec   string
+		levelSpec      string
+		reproducible   bool
 		biosFlag       bool
 		biosCodePath   string
 		biosMessage    string
@@ -231,6 +246,20 @@ func runBuild(args []string) error {
 			compressSpec = strings.TrimPrefix(arg, "--compress=")
 		case strings.HasPrefix(arg, "-compress="):
 			compressSpec = strings.TrimPrefix(arg, "-compress=")
+		case arg == "--level" || arg == "-level":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s requires an argument", arg)
+			}
+			i++
+			levelSpec = args[i]
+		case strings.HasPrefix(arg, "--level="):
+			levelSpec = strings.TrimPrefix(arg, "--level=")
+		case strings.HasPrefix(arg, "-level="):
+			levelSpec = strings.TrimPrefix(arg, "-level=")
+		case arg == "--fast":
+			levelSpec = "fast"
+		case arg == "--reproducible":
+			reproducible = true
 		case arg == "--tinygo" || arg == "-tinygo":
 			tinygo = true
 		case arg == "--keep-symbols":
@@ -337,22 +366,28 @@ func runBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	compLevel, err := ape.ParseCompressionLevel(levelSpec)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	res, err := builder.Build(ctx, builder.Options{
-		Packages:    pkgs,
-		Output:      output,
-		Targets:     sel.Targets,
-		TinyGo:      tinygo,
-		GoFlags:     goFlags,
-		KeepSymbols: keepSymbols,
-		Verbose:     verbose,
-		Concurrency: jobs,
+		Packages:     pkgs,
+		Output:       output,
+		Targets:      sel.Targets,
+		TinyGo:       tinygo,
+		GoFlags:      goFlags,
+		KeepSymbols:  keepSymbols,
+		Reproducible: reproducible,
+		Verbose:      verbose,
+		Concurrency:  jobs,
 		PackOptions: ape.Options{
-			Compression:    comp,
-			NoControlFlags: noControlFlags,
+			Compression:      comp,
+			CompressionLevel: compLevel,
+			NoControlFlags:   noControlFlags,
 			AutoAssimilate: autoAssimilate,
 			NoLoader:       noLoader,
 			FastWindows:    fastWindows,
@@ -376,6 +411,7 @@ func runPack(args []string) error {
 	var (
 		output         string
 		compressSpec   string
+		levelSpec      string
 		noControlFlags bool
 		autoAssimilate bool
 		noLoader       bool
@@ -413,6 +449,18 @@ func runPack(args []string) error {
 			compressSpec = strings.TrimPrefix(arg, "--compress=")
 		case strings.HasPrefix(arg, "-compress="):
 			compressSpec = strings.TrimPrefix(arg, "-compress=")
+		case arg == "--level" || arg == "-level":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s requires an argument", arg)
+			}
+			i++
+			levelSpec = args[i]
+		case strings.HasPrefix(arg, "--level="):
+			levelSpec = strings.TrimPrefix(arg, "--level=")
+		case strings.HasPrefix(arg, "-level="):
+			levelSpec = strings.TrimPrefix(arg, "-level=")
+		case arg == "--fast":
+			levelSpec = "fast"
 		case arg == "--no-control-flags":
 			noControlFlags = true
 		case arg == "--auto-assimilate":
@@ -532,6 +580,10 @@ func runPack(args []string) error {
 	if err != nil {
 		return err
 	}
+	compLevel, err := ape.ParseCompressionLevel(levelSpec)
+	if err != nil {
+		return err
+	}
 	for _, p := range payloads {
 		if p.OS == "bios" {
 			continue
@@ -542,8 +594,9 @@ func runPack(args []string) error {
 		}
 	}
 	manifest, err := ape.PackToFile(output, payloads, ape.Options{
-		Compression:    comp,
-		NoControlFlags: noControlFlags,
+		Compression:      comp,
+		CompressionLevel: compLevel,
+		NoControlFlags:   noControlFlags,
 		AutoAssimilate: autoAssimilate,
 		NoLoader:       noLoader,
 		FastWindows:    fastWindows,
@@ -606,6 +659,7 @@ func loadTargetArg(spec string) (ape.Payload, error) {
 
 func runInspect(args []string) error {
 	asJSON := false
+	asTree := false
 	var path string
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
@@ -614,6 +668,10 @@ func runInspect(args []string) error {
 		}
 		if arg == "--json" {
 			asJSON = true
+			continue
+		}
+		if arg == "--tree" {
+			asTree = true
 			continue
 		}
 		if path != "" {
@@ -637,6 +695,10 @@ func runInspect(args []string) error {
 	totalSize := int64(0)
 	if info != nil {
 		totalSize = info.Size()
+	}
+	if asTree {
+		printInspectTree(path, totalSize, manifest)
+		return nil
 	}
 	fmt.Printf("File:          %s (%s)\n", path, humanBytes(totalSize))
 	fmt.Printf("Format:        %s\n", manifest.Format)
@@ -681,6 +743,294 @@ func runInspect(args []string) error {
 		fmt.Printf("  %-15s %-4s  comp=%-4s  offset=%-10d  stored=%-10s  raw=%-10s  sha256=%s%s\n",
 			e.OS+"/"+e.Arch, e.Role, e.Compression, e.Offset, humanBytes(e.CompressedSize), humanBytes(e.UncompressedSize), shortSHA, delta)
 	}
+	return nil
+}
+
+func printInspectTree(path string, totalSize int64, manifest *ape.Manifest) {
+	fmt.Printf("File:        %s (%s)\n", path, humanBytes(totalSize))
+	fmt.Printf("Format:      %s  compression=%s\n", manifest.Format, manifest.Compression)
+
+	n := len(manifest.Entries)
+	byOffset := make(map[int64]int, n)
+	peIdx := -1
+	for i, e := range manifest.Entries {
+		if e.Offset > 0 {
+			byOffset[e.Offset] = i
+		}
+		if e.Role == "pe" && peIdx < 0 {
+			peIdx = i
+		}
+	}
+
+	parent := make([]int, n)
+	children := make([][]int, n)
+	var roots []int
+	for i, e := range manifest.Entries {
+		p := -1
+		if e.DictSize > 0 {
+			if idx, ok := byOffset[e.DictOffset]; ok && idx != i {
+				p = idx
+			} else if !e.DictCompressed && peIdx >= 0 && peIdx != i {
+				p = peIdx
+			}
+		}
+		parent[i] = p
+		if p < 0 {
+			roots = append(roots, i)
+		} else {
+			children[p] = append(children[p], i)
+		}
+	}
+
+	var totalRaw int64
+	for _, e := range manifest.Entries {
+		totalRaw += e.UncompressedSize
+	}
+
+	var walk func(idx int, prefix string, isLast bool)
+	walk = func(idx int, prefix string, isLast bool) {
+		e := manifest.Entries[idx]
+		conn := "├── "
+		nextPrefix := prefix + "│   "
+		if isLast {
+			conn = "└── "
+			nextPrefix = prefix + "    "
+		}
+		ratio := 0.0
+		if e.UncompressedSize > 0 {
+			ratio = 100.0 * float64(e.CompressedSize) / float64(e.UncompressedSize)
+		}
+		tag := ""
+		if e.Role != "" && e.Role != "payload" {
+			tag = fmt.Sprintf(" [%s]", e.Role)
+		}
+		detail := ""
+		if e.DictSize > 0 {
+			if e.Filter != "" {
+				detail = fmt.Sprintf("  [delta:%s]", e.Filter)
+			} else if e.DictCompressed {
+				detail = fmt.Sprintf("  [delta:%s]", e.Compression)
+			} else {
+				detail = "  [delta:pe]"
+			}
+		} else if e.Filter != "" {
+			detail = fmt.Sprintf("  [%s]", e.Filter)
+		}
+		fmt.Printf("%s%s%-15s%-7s  raw %-10s -> stored %-10s (%5.1f%%)%s\n",
+			prefix, conn, e.OS+"/"+e.Arch, tag,
+			humanBytes(e.UncompressedSize), humanBytes(e.CompressedSize), ratio, detail)
+		for ci, ch := range children[idx] {
+			walk(ch, nextPrefix, ci == len(children[idx])-1)
+		}
+	}
+
+	fmt.Println()
+	for ri, r := range roots {
+		walk(r, "", ri == len(roots)-1)
+	}
+	if totalRaw > 0 && totalSize > 0 {
+		pct := 100.0 * float64(totalSize) / float64(totalRaw)
+		saved := totalRaw - totalSize
+		if saved > 0 {
+			fmt.Printf("\nTotal raw: %s -> APE: %s (%.1f%%, saved %s across %d targets)\n",
+				humanBytes(totalRaw), humanBytes(totalSize), pct, humanBytes(saved), n)
+		} else {
+			fmt.Printf("\nTotal raw: %s -> APE: %s (%.1f%% across %d targets)\n",
+				humanBytes(totalRaw), humanBytes(totalSize), pct, n)
+		}
+	}
+}
+
+func runBench(args []string) error {
+	runs := 10
+	warmup := 2
+	var file string
+	var progArgs []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			progArgs = append(progArgs, args[i+1:]...)
+			break
+		}
+		switch {
+		case arg == "-h" || arg == "--help":
+			printUsage(os.Stdout)
+			return nil
+		case arg == "-n" || arg == "--runs":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s requires an argument", arg)
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid runs count %q", args[i])
+			}
+			runs = n
+		case strings.HasPrefix(arg, "-n="):
+			n, err := strconv.Atoi(strings.TrimPrefix(arg, "-n="))
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid runs count %q", args[i])
+			}
+			runs = n
+		case strings.HasPrefix(arg, "--runs="):
+			n, err := strconv.Atoi(strings.TrimPrefix(arg, "--runs="))
+			if err != nil || n < 1 {
+				return fmt.Errorf("invalid runs count %q", args[i])
+			}
+			runs = n
+		case arg == "--warmup":
+			if i+1 >= len(args) {
+				return errors.New("--warmup requires an argument")
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				return fmt.Errorf("invalid warmup count %q", args[i])
+			}
+			warmup = n
+		case strings.HasPrefix(arg, "--warmup="):
+			n, err := strconv.Atoi(strings.TrimPrefix(arg, "--warmup="))
+			if err != nil || n < 0 {
+				return fmt.Errorf("invalid warmup count %q", args[i])
+			}
+			warmup = n
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown bench flag %q", arg)
+		default:
+			if file != "" {
+				return fmt.Errorf("unexpected argument %q (use -- before program args)", arg)
+			}
+			file = arg
+		}
+	}
+	if file == "" {
+		return errors.New("usage: go-ape bench [-n runs] [--warmup n] <file> [-- args...]")
+	}
+	absFile, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+	manifest, err := ape.Inspect(absFile)
+	if err != nil {
+		return err
+	}
+	host := ape.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	nativeBytes, err := ape.Extract(absFile, host)
+	if err != nil {
+		return fmt.Errorf("bench: extract host target %s: %w", host, err)
+	}
+
+	tmpDir, err := os.MkdirTemp("", "go-ape-bench-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	nativeName := "native-bin"
+	if runtime.GOOS == "windows" {
+		nativeName += ".exe"
+	}
+	nativePath := filepath.Join(tmpDir, nativeName)
+	if err := os.WriteFile(nativePath, nativeBytes, 0o755); err != nil {
+		return err
+	}
+
+	// Determine how to invoke the APE on this host (direct execve if supported, else /bin/sh on Unix).
+	useShell := false
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command(absFile, progArgs...)
+		cmd.Stdout = io.Discard
+		cmd.Stderr = io.Discard
+		if err := cmd.Run(); err != nil {
+			if errors.Is(err, syscall.ENOEXEC) || errors.Is(err, os.ErrPermission) {
+				useShell = true
+			} else {
+				return fmt.Errorf("bench: running APE failed: %w", err)
+			}
+		}
+	}
+
+	runOnce := func(isAPE bool) (time.Duration, error) {
+		var cmd *exec.Cmd
+		if isAPE && useShell {
+			shArgs := append([]string{absFile}, progArgs...)
+			cmd = exec.Command("/bin/sh", shArgs...)
+		} else if isAPE {
+			cmd = exec.Command(absFile, progArgs...)
+		} else {
+			cmd = exec.Command(nativePath, progArgs...)
+		}
+		cmd.Stdout = io.Discard
+		cmd.Stderr = io.Discard
+		start := time.Now()
+		err := cmd.Run()
+		return time.Since(start), err
+	}
+
+	measure := func(label string, isAPE bool) ([]time.Duration, error) {
+		for w := 0; w < warmup; w++ {
+			if _, err := runOnce(isAPE); err != nil {
+				return nil, fmt.Errorf("bench: %s warmup failed: %w", label, err)
+			}
+		}
+		durs := make([]time.Duration, runs)
+		for r := 0; r < runs; r++ {
+			d, err := runOnce(isAPE)
+			if err != nil {
+				return nil, fmt.Errorf("bench: %s run %d failed: %w", label, r+1, err)
+			}
+			durs[r] = d
+		}
+		sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+		return durs, nil
+	}
+
+	nativeDurs, err := measure("native", false)
+	if err != nil {
+		return err
+	}
+	apeDurs, err := measure("ape", true)
+	if err != nil {
+		return err
+	}
+
+	median := func(d []time.Duration) time.Duration {
+		m := len(d) / 2
+		if len(d)%2 == 1 {
+			return d[m]
+		}
+		return (d[m-1] + d[m]) / 2
+	}
+	p95 := func(d []time.Duration) time.Duration {
+		idx := (len(d)*95 + 99) / 100 - 1
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= len(d) {
+			idx = len(d) - 1
+		}
+		return d[idx]
+	}
+	fmtMs := func(d time.Duration) string {
+		return fmt.Sprintf("%.2f ms", float64(d)/float64(time.Millisecond))
+	}
+
+	natMed := median(nativeDurs)
+	apeMed := median(apeDurs)
+	overhead := apeMed - natMed
+
+	info, _ := os.Stat(absFile)
+	apeSize := int64(0)
+	if info != nil {
+		apeSize = info.Size()
+	}
+
+	fmt.Printf("Target: %s  (%d runs, %d warmup, compression=%s)\n", host, runs, warmup, manifest.Compression)
+	fmt.Printf("  %-8s  median %-10s  min %-10s  p95 %-10s  size %s\n",
+		"native", fmtMs(natMed), fmtMs(nativeDurs[0]), fmtMs(p95(nativeDurs)), humanBytes(int64(len(nativeBytes))))
+	fmt.Printf("  %-8s  median %-10s  min %-10s  p95 %-10s  size %s\n",
+		"ape", fmtMs(apeMed), fmtMs(apeDurs[0]), fmtMs(p95(apeDurs)), humanBytes(apeSize))
+	fmt.Printf("Overhead:  %+.2f ms median\n", float64(overhead)/float64(time.Millisecond))
 	return nil
 }
 

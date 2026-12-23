@@ -64,6 +64,9 @@ var freebsdARM64LoaderGZ []byte
 //go:embed loaders/windows_amd64.bin.gz
 var windowsAMD64LoaderGZ []byte
 
+//go:embed loaders/windows_arm64.bin.gz
+var windowsARM64LoaderGZ []byte
+
 //go:embed loaders/darwin_universal_lzma.bin.gz
 var darwinUniversalLZMALoaderGZ []byte
 
@@ -81,6 +84,9 @@ var freebsdARM64LZMALoaderGZ []byte
 
 //go:embed loaders/windows_amd64_lzma.bin.gz
 var windowsAMD64LZMALoaderGZ []byte
+
+//go:embed loaders/windows_arm64_lzma.bin.gz
+var windowsARM64LZMALoaderGZ []byte
 
 //go:embed loaders/darwin_universal_cape.bin.gz
 var darwinUniversalCapeLoaderGZ []byte
@@ -100,16 +106,28 @@ var freebsdARM64CapeLoaderGZ []byte
 //go:embed loaders/windows_amd64_cape.bin.gz
 var windowsAMD64CapeLoaderGZ []byte
 
+//go:embed loaders/windows_arm64_cape.bin.gz
+var windowsARM64CapeLoaderGZ []byte
+
 var (
-	winLoaderOnce     sync.Once
-	winLoaderPE       []byte
-	winLoaderErr      error
-	winLZMALoaderOnce sync.Once
-	winLZMALoaderPE   []byte
-	winLZMALoaderErr  error
-	winCapeLoaderOnce sync.Once
-	winCapeLoaderPE   []byte
-	winCapeLoaderErr  error
+	winLoaderOnce          sync.Once
+	winLoaderPE            []byte
+	winLoaderErr           error
+	winLZMALoaderOnce      sync.Once
+	winLZMALoaderPE        []byte
+	winLZMALoaderErr       error
+	winCapeLoaderOnce      sync.Once
+	winCapeLoaderPE        []byte
+	winCapeLoaderErr       error
+	winARM64LoaderOnce     sync.Once
+	winARM64LoaderPE       []byte
+	winARM64LoaderErr      error
+	winARM64LZMALoaderOnce sync.Once
+	winARM64LZMALoaderPE   []byte
+	winARM64LZMALoaderErr  error
+	winARM64CapeLoaderOnce sync.Once
+	winARM64CapeLoaderPE   []byte
+	winARM64CapeLoaderErr  error
 )
 
 func gunzipBytes(gz []byte) ([]byte, error) {
@@ -121,9 +139,28 @@ func gunzipBytes(gz []byte) ([]byte, error) {
 	return io.ReadAll(gr)
 }
 
-// windowsAMD64LoaderPE returns the decompressed freestanding Windows PE64
+// windowsLoaderPE returns the decompressed freestanding Windows PE64
 // self-extracting in-memory loader embedded at offset 0 of compressed APEs.
-func windowsAMD64LoaderPE(comp Compression) ([]byte, error) {
+func windowsLoaderPE(arch string, comp Compression) ([]byte, error) {
+	if arch == "arm64" {
+		switch comp {
+		case CompressionZstd:
+			winARM64LoaderOnce.Do(func() {
+				winARM64LoaderPE, winARM64LoaderErr = gunzipBytes(windowsARM64LoaderGZ)
+			})
+			return winARM64LoaderPE, winARM64LoaderErr
+		case CompressionCape:
+			winARM64CapeLoaderOnce.Do(func() {
+				winARM64CapeLoaderPE, winARM64CapeLoaderErr = gunzipBytes(windowsARM64CapeLoaderGZ)
+			})
+			return winARM64CapeLoaderPE, winARM64CapeLoaderErr
+		default:
+			winARM64LZMALoaderOnce.Do(func() {
+				winARM64LZMALoaderPE, winARM64LZMALoaderErr = gunzipBytes(windowsARM64LZMALoaderGZ)
+			})
+			return winARM64LZMALoaderPE, winARM64LZMALoaderErr
+		}
+	}
 	switch comp {
 	case CompressionZstd:
 		winLoaderOnce.Do(func() {

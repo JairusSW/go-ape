@@ -213,7 +213,7 @@ func WithTinyGo() BuildOption {
 	}
 }
 
-// WithCompression sets the Unix payload compression mode ([Zstd], [Gzip], or [None]).
+// WithCompression sets the Unix payload compression mode ([Cape], [Zstd], [LZMA], [Gzip], or [None]).
 func WithCompression(comp Compression) BuildOption {
 	return func(c *buildConfig) error {
 		parsed, err := ape.ParseCompression(string(comp))
@@ -221,6 +221,25 @@ func WithCompression(comp Compression) BuildOption {
 			return err
 		}
 		c.opts.PackOptions.Compression = parsed
+		return nil
+	}
+}
+
+// WithCompressionLevel sets the CAPE compression effort level (1=fast, 2=default, 3=best).
+func WithCompressionLevel(level int) BuildOption {
+	return func(c *buildConfig) error {
+		if level < 0 || level > 3 {
+			return fmt.Errorf("go-ape: invalid compression level %d (want 1-3)", level)
+		}
+		c.opts.PackOptions.CompressionLevel = level
+		return nil
+	}
+}
+
+// WithReproducible enforces deterministic, byte-for-byte reproducible builds.
+func WithReproducible() BuildOption {
+	return func(c *buildConfig) error {
+		c.opts.Reproducible = true
 		return nil
 	}
 }

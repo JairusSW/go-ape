@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "install.sh"
+      - "install.ps1"
       - ".github/images/readme/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:

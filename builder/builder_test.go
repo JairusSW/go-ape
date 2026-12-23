@@ -352,3 +352,50 @@ func TestBuildBIOSOnlyAndDuplicateTargetRejection(t *testing.T) {
 		t.Fatalf("defaultOutputName(..) returned invalid name %q", got)
 	}
 }
+
+func TestBuildReproducibleDeterminism(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not found")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/repro\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nimport \"fmt\"\nfunc main(){ fmt.Println(\"repro\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out1 := filepath.Join(t.TempDir(), "repro1.com")
+	out2 := filepath.Join(t.TempDir(), "repro2.com")
+	opts := Options{
+		Dir:          dir,
+		Targets:      []ape.Target{{OS: "linux", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"}},
+		Env:          []string{"GOWORK=off"},
+		KeepSymbols:  true,
+		Reproducible: true,
+		PackOptions: ape.Options{
+			Compression:      ape.CompressionCape,
+			CompressionLevel: 1,
+			ExtraAssets:      []ape.Asset{{Path: "cfg/app.txt", Data: []byte("deterministic")}},
+		},
+	}
+	opts.Output = out1
+	if _, err := Build(context.Background(), opts); err != nil {
+		t.Fatalf("Build 1: %v", err)
+	}
+	opts.Output = out2
+	if _, err := Build(context.Background(), opts); err != nil {
+		t.Fatalf("Build 2: %v", err)
+	}
+	b1, err := os.ReadFile(out1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(out2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b1, b2) {
+		t.Fatalf("reproducible builds differ: len1=%d len2=%d", len(b1), len(b2))
+	}
+}

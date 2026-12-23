@@ -36,8 +36,13 @@
 #include "third_party/capedec.h"
 #else
 #define GOAPE_ACTIVE_COMP GOAPE_COMP_ZSTD
+#if defined(__aarch64__) || defined(_M_ARM64)
+unsigned long _byteswap_ulong(unsigned long x) { return (unsigned long)__builtin_bswap32((uint32_t)x); }
+unsigned __int64 _byteswap_uint64(unsigned __int64 x) { return (unsigned __int64)__builtin_bswap64((uint64_t)x); }
+#else
 #define _byteswap_ulong(x)  __builtin_bswap32((uint32_t)(x))
 #define _byteswap_uint64(x) __builtin_bswap64((uint64_t)(x))
+#endif
 
 #define ZSTD_STATIC_LINKING_ONLY
 #define ZSTD_NO_UNUSED_FUNCTIONS 1
@@ -48,14 +53,30 @@
 #include "third_party/zstddeclib.c"
 #endif
 
-#define TARGET_KEY "#z:wx "
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define TARGET_KEY       "#z:wa "
+#define HOST_PE_MACHINE  0xAA64u
+#define HOST_BCJ_KIND    GOAPE_BCJ_ARM64
+#define HOST_BCJ_FLAG    GOAPE_FILTER_BCJ_ARM64
+#elif defined(__x86_64__) || defined(_M_X64)
+#define TARGET_KEY       "#z:wx "
+#define HOST_PE_MACHINE  0x8664u
+#define HOST_BCJ_KIND    GOAPE_BCJ_X86
+#define HOST_BCJ_FLAG    GOAPE_FILTER_BCJ_X86
+#else
+#error "unsupported windows architecture"
+#endif
 
 #define GENERIC_READ            0x80000000u
+#define GENERIC_WRITE           0x40000000u
 #define FILE_SHARE_READ         0x00000001u
 #define FILE_SHARE_WRITE        0x00000002u
 #define FILE_SHARE_DELETE       0x00000004u
+#define CREATE_ALWAYS           2u
 #define OPEN_EXISTING           3u
 #define FILE_ATTRIBUTE_NORMAL   0x00000080u
+#define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
+#define MOVEFILE_REPLACE_EXISTING 0x00000001u
 #define FILE_MAP_READ           0x00000004u
 
 #define PAGE_NOACCESS           0x01u
@@ -104,6 +125,22 @@ typedef BOOL (*fn_VirtualProtect)(LPVOID, size_t, DWORD, DWORD *);
 typedef HANDLE (*fn_CreateThread)(LPVOID, size_t, DWORD (*)(LPVOID), LPVOID, DWORD, DWORD *);
 typedef DWORD (*fn_WaitForMultipleObjects)(DWORD, const HANDLE *, BOOL, DWORD);
 typedef uint8_t (*fn_RtlAddFunctionTable)(LPVOID, DWORD, uint64_t);
+typedef BOOL (*fn_FlushInstructionCache)(HANDLE, LPCVOID, size_t);
+#if defined(__x86_64__) || defined(_M_X64)
+typedef BOOL (*fn_IsWow64Process2)(HANDLE, uint16_t *, uint16_t *);
+typedef DWORD (*fn_GetEnvironmentVariableW)(const WCHAR *, WCHAR *, DWORD);
+typedef DWORD (*fn_GetTempPathW)(DWORD, WCHAR *);
+typedef BOOL (*fn_CreateDirectoryW)(const WCHAR *, LPVOID);
+typedef BOOL (*fn_WriteFile)(HANDLE, LPCVOID, DWORD, DWORD *, LPVOID);
+typedef BOOL (*fn_MoveFileExW)(const WCHAR *, const WCHAR *, DWORD);
+typedef BOOL (*fn_DeleteFileW)(const WCHAR *);
+typedef DWORD (*fn_GetFileAttributesW)(const WCHAR *);
+typedef WCHAR *(*fn_GetCommandLineW)(void);
+typedef DWORD (*fn_GetCurrentProcessId)(void);
+typedef BOOL (*fn_CreateProcessW)(const WCHAR *, WCHAR *, LPVOID, LPVOID, BOOL, DWORD, LPVOID, const WCHAR *, LPVOID, LPVOID);
+typedef DWORD (*fn_WaitForSingleObject)(HANDLE, DWORD);
+typedef BOOL (*fn_GetExitCodeProcess)(HANDLE, DWORD *);
+#endif
 
 struct win_api {
     fn_GetProcAddress         GetProcAddress;
@@ -122,6 +159,22 @@ struct win_api {
     fn_CreateThread           CreateThread;
     fn_WaitForMultipleObjects WaitForMultipleObjects;
     fn_RtlAddFunctionTable    RtlAddFunctionTable;
+    fn_FlushInstructionCache  FlushInstructionCache;
+#if defined(__x86_64__) || defined(_M_X64)
+    fn_IsWow64Process2        IsWow64Process2;
+    fn_GetEnvironmentVariableW GetEnvironmentVariableW;
+    fn_GetTempPathW           GetTempPathW;
+    fn_CreateDirectoryW       CreateDirectoryW;
+    fn_WriteFile              WriteFile;
+    fn_MoveFileExW            MoveFileExW;
+    fn_DeleteFileW            DeleteFileW;
+    fn_GetFileAttributesW     GetFileAttributesW;
+    fn_GetCommandLineW        GetCommandLineW;
+    fn_GetCurrentProcessId    GetCurrentProcessId;
+    fn_CreateProcessW         CreateProcessW;
+    fn_WaitForSingleObject    WaitForSingleObject;
+    fn_GetExitCodeProcess     GetExitCodeProcess;
+#endif
 };
 
 static inline uint16_t rd16(const uint8_t *p) {
@@ -156,7 +209,14 @@ static int wname_eq_ci(const WCHAR *ws, uint16_t byte_len, const char *ascii) {
 
 static HMODULE find_kernel32(void) {
     uint8_t *peb;
+#if defined(__aarch64__) || defined(_M_ARM64)
+    uint8_t *teb;
+    __asm__ volatile("mov %0, x18" : "=r"(teb));
+    if (!teb) return NULL;
+    peb = *(uint8_t **)(teb + 0x60);
+#else
     __asm__ volatile("mov %%gs:0x60, %0" : "=r"(peb));
+#endif
     if (!peb) return NULL;
     uint8_t *ldr = *(uint8_t **)(peb + 0x18);
     if (!ldr) return NULL;
@@ -219,6 +279,22 @@ static int init_win_api(struct win_api *api) {
     api->CreateThread           = (fn_CreateThread)api->GetProcAddress(k32, "CreateThread");
     api->WaitForMultipleObjects = (fn_WaitForMultipleObjects)api->GetProcAddress(k32, "WaitForMultipleObjects");
     api->RtlAddFunctionTable    = (fn_RtlAddFunctionTable)api->GetProcAddress(k32, "RtlAddFunctionTable");
+    api->FlushInstructionCache  = (fn_FlushInstructionCache)api->GetProcAddress(k32, "FlushInstructionCache");
+#if defined(__x86_64__) || defined(_M_X64)
+    api->IsWow64Process2        = (fn_IsWow64Process2)api->GetProcAddress(k32, "IsWow64Process2");
+    api->GetEnvironmentVariableW = (fn_GetEnvironmentVariableW)api->GetProcAddress(k32, "GetEnvironmentVariableW");
+    api->GetTempPathW           = (fn_GetTempPathW)api->GetProcAddress(k32, "GetTempPathW");
+    api->CreateDirectoryW       = (fn_CreateDirectoryW)api->GetProcAddress(k32, "CreateDirectoryW");
+    api->WriteFile              = (fn_WriteFile)api->GetProcAddress(k32, "WriteFile");
+    api->MoveFileExW            = (fn_MoveFileExW)api->GetProcAddress(k32, "MoveFileExW");
+    api->DeleteFileW            = (fn_DeleteFileW)api->GetProcAddress(k32, "DeleteFileW");
+    api->GetFileAttributesW     = (fn_GetFileAttributesW)api->GetProcAddress(k32, "GetFileAttributesW");
+    api->GetCommandLineW        = (fn_GetCommandLineW)api->GetProcAddress(k32, "GetCommandLineW");
+    api->GetCurrentProcessId    = (fn_GetCurrentProcessId)api->GetProcAddress(k32, "GetCurrentProcessId");
+    api->CreateProcessW         = (fn_CreateProcessW)api->GetProcAddress(k32, "CreateProcessW");
+    api->WaitForSingleObject    = (fn_WaitForSingleObject)api->GetProcAddress(k32, "WaitForSingleObject");
+    api->GetExitCodeProcess     = (fn_GetExitCodeProcess)api->GetProcAddress(k32, "GetExitCodeProcess");
+#endif
 
     if (!api->ExitProcess || !api->GetModuleFileNameW || !api->CreateFileW ||
         !api->GetFileSizeEx || !api->CreateFileMappingW || !api->MapViewOfFile ||
@@ -252,7 +328,7 @@ struct zstd_frame_job {
     size_t         final_out_len;
     const uint8_t *dict;
     size_t         dict_len;
-    int            bcj_x86;
+    int            bcj_kind;
     int            exdiff;
 #ifdef GOAPE_USE_LZMA
     struct goape_lzma_state *lzma_st;
@@ -295,7 +371,7 @@ static DWORD zstd_frame_worker(LPVOID arg) {
         }
         size_t w = 0;
         if (goape_exdiff_apply_chunk(j->final_out, j->final_out_len, j->dict, j->dict_len,
-                                     j->dst, j->dst_len, j->bcj_x86 ? GOAPE_BCJ_X86 : GOAPE_BCJ_NONE, &w) != 0 ||
+                                     j->dst, j->dst_len, j->bcj_kind, &w) != 0 ||
             w != j->ex_out_len) {
             j->ok = 0;
             return 1;
@@ -320,8 +396,8 @@ static DWORD zstd_frame_worker(LPVOID arg) {
         return 1;
     }
 #endif
-    if (!j->exdiff && j->bcj_x86) {
-        goape_bcj_x86_decode_at(j->dst, j->dst_len, j->dst_off);
+    if (!j->exdiff && j->bcj_kind != GOAPE_BCJ_NONE) {
+        goape_bcj_decode_isa_at(j->dst, j->dst_len, j->dst_off, j->bcj_kind);
     }
     j->ok = 1;
     return 0;
@@ -332,7 +408,7 @@ static int decompress_zstd_win(
     uint8_t *out, size_t out_len,
     const uint8_t *src, size_t src_len,
     const uint8_t *dict, size_t dict_len,
-    int bcj_x86, int exdiff
+    int bcj_kind, int exdiff
 ) {
     struct zstd_frame_job jobs[MAX_ZSTD_THREADS];
     int nframes = 0;
@@ -363,7 +439,7 @@ static int decompress_zstd_win(
         jobs[i].final_out_len = out_len;
         jobs[i].dict = dict;
         jobs[i].dict_len = dict_len;
-        jobs[i].bcj_x86 = bcj_x86;
+        jobs[i].bcj_kind = bcj_kind;
         jobs[i].exdiff = exdiff;
         jobs[i].lzma_st = &g_lzma_state[i];
         jobs[i].lzma_prop = pr;
@@ -403,7 +479,7 @@ static int decompress_zstd_win(
         jobs[i].final_out_len = out_len;
         jobs[i].dict = dict;
         jobs[i].dict_len = dict_len;
-        jobs[i].bcj_x86 = bcj_x86;
+        jobs[i].bcj_kind = bcj_kind;
         jobs[i].exdiff = exdiff;
         jobs[i].cape_st = &cape_states[i];
         jobs[i].ex_out_off = goape_rd32_le(ent + 8);
@@ -455,7 +531,7 @@ static int decompress_zstd_win(
         jobs[nframes].final_out_len = out_len;
         jobs[nframes].dict = dict;
         jobs[nframes].dict_len = dict_len;
-        jobs[nframes].bcj_x86 = bcj_x86;
+        jobs[nframes].bcj_kind = bcj_kind;
         jobs[nframes].exdiff = exdiff;
         jobs[nframes].dctx_buf = g_dctx_buf[nframes];
         jobs[nframes].dctx_buf_sz = sizeof(g_dctx_buf[0]);
@@ -514,8 +590,7 @@ static int decompress_zstd_win(
             } else
 #endif
             {
-                rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len, exbuf, dp,
-                                               bcj_x86 ? GOAPE_BCJ_X86 : GOAPE_BCJ_NONE);
+                rc = goape_exdiff_apply_stream(out, out_len, dict, dict_len, exbuf, dp, bcj_kind);
             }
         }
         api->VirtualFree(exbuf, 0, MEM_RELEASE);
@@ -583,8 +658,8 @@ static int decompress_zstd_win(
         rn = ZSTD_decompressDCtx(dctx, out, out_len, src, src_len);
     }
     if (ZSTD_isError(rn) || rn != out_len) return -1;
-    if (bcj_x86) {
-        goape_bcj_decode_chunked_isa(out, out_len, GOAPE_BCJ_X86);
+    if (bcj_kind != GOAPE_BCJ_NONE) {
+        goape_bcj_decode_chunked_isa(out, out_len, bcj_kind);
     }
     return 0;
 #endif
@@ -594,7 +669,7 @@ static uint8_t *decompress_zstd_win_rec(
     const struct win_api *api,
     const uint8_t *view, uint64_t fsz,
     const struct goape_entry *e, const char *hdr, size_t hdr_len,
-    int apply_bcj, int depth
+    int target_bcj_kind, int depth
 ) {
     if (depth > 6) return NULL;
     if (e->comp != GOAPE_ACTIVE_COMP || e->raw == 0 || e->len == 0 ||
@@ -605,7 +680,7 @@ static uint8_t *decompress_zstd_win_rec(
     size_t dict_len = 0;
     uint8_t *dict_alloc = NULL;
     int dict_mode = e->dflags & GOAPE_DICT_ZSTD;
-    int bcj_x86 = apply_bcj && ((e->dflags & GOAPE_FILTER_BCJ_X86) != 0);
+    int bcj_kind = ((e->dflags & HOST_BCJ_FLAG) != 0) ? target_bcj_kind : GOAPE_BCJ_NONE;
     int exdiff = (e->dflags & GOAPE_FILTER_EXDIFF) != 0;
 
     if (e->dlen > 0) {
@@ -616,12 +691,12 @@ static uint8_t *decompress_zstd_win_rec(
             struct goape_entry sub;
             if (hdr && goape_find_entry_by_off(hdr, hdr_len, e->doff, &sub)) {
                 if (sub.comp != GOAPE_ACTIVE_COMP || sub.len != e->dlen || sub.raw != e->draw) return NULL;
-                dict_alloc = decompress_zstd_win_rec(api, view, fsz, &sub, hdr, hdr_len, 0, depth + 1);
+                dict_alloc = decompress_zstd_win_rec(api, view, fsz, &sub, hdr, hdr_len, GOAPE_BCJ_NONE, depth + 1);
                 if (!dict_alloc) return NULL;
             } else {
                 dict_alloc = (uint8_t *)api->VirtualAlloc(NULL, (size_t)e->draw, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
                 if (!dict_alloc) return NULL;
-                if (decompress_zstd_win(api, dict_alloc, (size_t)e->draw, view + e->doff, (size_t)e->dlen, NULL, 0, 0, 0) != 0) {
+                if (decompress_zstd_win(api, dict_alloc, (size_t)e->draw, view + e->doff, (size_t)e->dlen, NULL, 0, GOAPE_BCJ_NONE, 0) != 0) {
                     api->VirtualFree(dict_alloc, 0, MEM_RELEASE);
                     return NULL;
                 }
@@ -639,7 +714,7 @@ static uint8_t *decompress_zstd_win_rec(
         return NULL;
     }
 
-    int rc = decompress_zstd_win(api, out, (size_t)e->raw, view + e->off, (size_t)e->len, dict_ptr, dict_len, bcj_x86, exdiff);
+    int rc = decompress_zstd_win(api, out, (size_t)e->raw, view + e->off, (size_t)e->len, dict_ptr, dict_len, bcj_kind, exdiff);
     if (dict_alloc) api->VirtualFree(dict_alloc, 0, MEM_RELEASE);
     if (rc != 0) {
         api->VirtualFree(out, 0, MEM_RELEASE);
@@ -693,7 +768,7 @@ static int exec_pe_in_memory(
     uint16_t machine = rd16(nt + 4);
     uint16_t num_secs = rd16(nt + 6);
     uint16_t opt_size = rd16(nt + 20);
-    if (machine != 0x8664u || opt_size < 0x70) return -1;
+    if (machine != HOST_PE_MACHINE || opt_size < 0x70) return -1;
     if ((uint64_t)lfanew + 24ULL + (uint64_t)opt_size > pe_len) return -1;
 
     const uint8_t *opt = nt + 24;
@@ -835,7 +910,17 @@ static int exec_pe_in_memory(
         uint32_t ch  = rd32(sh + 0x24);
         uint32_t sz  = vsz > rsz ? vsz : rsz;
         if (sz > 0 && (uint64_t)va <= img_size && sz <= img_size - va) {
-            api->VirtualProtect(base + va, sz, section_prot(ch), &old_prot);
+            DWORD prot = section_prot(ch);
+            api->VirtualProtect(base + va, sz, prot, &old_prot);
+#if defined(__aarch64__) || defined(_M_ARM64)
+            if (ch & IMAGE_SCN_MEM_EXECUTE) {
+                if (api->FlushInstructionCache) {
+                    api->FlushInstructionCache((HANDLE)(intptr_t)-1, base + va, sz);
+                } else {
+                    goape_flush_icache_arm64(base + va, sz);
+                }
+            }
+#endif
         }
     }
 
@@ -867,6 +952,159 @@ static int exec_pe_in_memory(
 }
 
 static WCHAR g_path_buf[32768];
+
+#if defined(__x86_64__) || defined(_M_X64)
+struct win_startupinfo_w {
+    DWORD cb;
+    WCHAR *lpReserved;
+    WCHAR *lpDesktop;
+    WCHAR *lpTitle;
+    DWORD dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    uint16_t wShowWindow, cbReserved2;
+    uint8_t *lpReserved2;
+    HANDLE hStdInput, hStdOutput, hStdError;
+};
+
+struct win_procinfo {
+    HANDLE hProcess;
+    HANDLE hThread;
+    DWORD dwProcessId;
+    DWORD dwThreadId;
+};
+
+static size_t wappend_ascii(WCHAR *dst, size_t pos, size_t cap, const char *s) {
+    while (*s && pos + 1 < cap) {
+        dst[pos++] = (WCHAR)(uint8_t)*s++;
+    }
+    dst[pos] = 0;
+    return pos;
+}
+
+static size_t wappend_u32(WCHAR *dst, size_t pos, size_t cap, uint32_t v) {
+    char tmp[16];
+    int n = 0;
+    if (v == 0) tmp[n++] = '0';
+    else {
+        while (v > 0 && n < 15) {
+            tmp[n++] = (char)('0' + (v % 10));
+            v /= 10;
+        }
+    }
+    while (n > 0 && pos + 1 < cap) {
+        dst[pos++] = (WCHAR)(uint8_t)tmp[--n];
+    }
+    dst[pos] = 0;
+    return pos;
+}
+
+static int try_exec_arm64_child(
+    const struct win_api *api,
+    const uint8_t *view, uint64_t fsz, size_t hdr_len,
+    HANDLE hmap, HANDLE hfile
+) {
+    if (!api->IsWow64Process2 || !api->CreateProcessW || !api->WaitForSingleObject ||
+        !api->GetExitCodeProcess || !api->GetFileAttributesW || !api->WriteFile ||
+        !api->MoveFileExW || !api->CreateDirectoryW || !api->GetCommandLineW) {
+        return -1;
+    }
+    uint16_t proc_mach = 0, native_mach = 0;
+    if (!api->IsWow64Process2((HANDLE)(intptr_t)-1, &proc_mach, &native_mach) || native_mach != 0xAA64u) {
+        return -1;
+    }
+    struct goape_entry e_wa;
+    if (goape_parse_entry_key((const char *)view, hdr_len, "#z:wa ", &e_wa) != 0) {
+        return -1;
+    }
+
+    static WCHAR dir_buf[4096];
+    static WCHAR cache_path[4096];
+    static WCHAR tmp_path[4096];
+    const WCHAR kLocalAppData[] = {'L','O','C','A','L','A','P','P','D','A','T','A',0};
+    DWORD n = 0;
+    if (api->GetEnvironmentVariableW) {
+        n = api->GetEnvironmentVariableW(kLocalAppData, dir_buf, 3800);
+    }
+    if (n == 0 || n >= 3800) {
+        if (!api->GetTempPathW) return -1;
+        n = api->GetTempPathW(3800, dir_buf);
+        if (n == 0 || n >= 3800) return -1;
+    }
+    size_t dpos = (size_t)n;
+    if (dpos > 0 && dir_buf[dpos - 1] != '\\' && dir_buf[dpos - 1] != '/') {
+        dir_buf[dpos++] = '\\';
+    }
+    dpos = wappend_ascii(dir_buf, dpos, 4096, "go-ape");
+    api->CreateDirectoryW(dir_buf, NULL);
+
+    size_t cpos = 0;
+    for (size_t i = 0; i < dpos && cpos + 1 < 4096; i++) cache_path[cpos++] = dir_buf[i];
+    cpos = wappend_ascii(cache_path, cpos, 4096, "\\wa-");
+    cpos = wappend_ascii(cache_path, cpos, 4096, e_wa.hash);
+    cpos = wappend_ascii(cache_path, cpos, 4096, ".exe");
+
+    if (api->GetFileAttributesW(cache_path) == INVALID_FILE_ATTRIBUTES) {
+        uint8_t *arm_pe = decompress_zstd_win_rec(api, view, fsz, &e_wa, (const char *)view, hdr_len, GOAPE_BCJ_ARM64, 0);
+        if (!arm_pe) return -1;
+
+        size_t tpos = 0;
+        for (size_t i = 0; i < cpos && tpos + 1 < 4096; i++) tmp_path[tpos++] = cache_path[i];
+        tpos = wappend_ascii(tmp_path, tpos, 4096, ".");
+        tpos = wappend_u32(tmp_path, tpos, 4096, api->GetCurrentProcessId ? api->GetCurrentProcessId() : 1u);
+        tpos = wappend_ascii(tmp_path, tpos, 4096, ".tmp");
+
+        HANDLE hf = api->CreateFileW(tmp_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf == (HANDLE)(intptr_t)-1) {
+            api->VirtualFree(arm_pe, 0, MEM_RELEASE);
+            return -1;
+        }
+        size_t off = 0;
+        int write_ok = 1;
+        while (off < (size_t)e_wa.raw) {
+            DWORD chunk = (e_wa.raw - off > 0x40000000ULL) ? 0x40000000u : (DWORD)(e_wa.raw - off);
+            DWORD wr = 0;
+            if (!api->WriteFile(hf, arm_pe + off, chunk, &wr, NULL) || wr == 0) {
+                write_ok = 0;
+                break;
+            }
+            off += wr;
+        }
+        api->CloseHandle(hf);
+        api->VirtualFree(arm_pe, 0, MEM_RELEASE);
+        if (!write_ok) {
+            if (api->DeleteFileW) api->DeleteFileW(tmp_path);
+            return -1;
+        }
+        if (!api->MoveFileExW(tmp_path, cache_path, MOVEFILE_REPLACE_EXISTING)) {
+            if (api->DeleteFileW) api->DeleteFileW(tmp_path);
+            if (api->GetFileAttributesW(cache_path) == INVALID_FILE_ATTRIBUTES) {
+                return -1;
+            }
+        }
+    }
+
+    api->UnmapViewOfFile(view);
+    api->CloseHandle(hmap);
+    api->CloseHandle(hfile);
+
+    struct win_startupinfo_w si;
+    struct win_procinfo pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = (DWORD)sizeof(si);
+
+    WCHAR *cmdline = api->GetCommandLineW();
+    if (!api->CreateProcessW(cache_path, cmdline, NULL, NULL, 1, 0, NULL, NULL, &si, &pi)) {
+        api->ExitProcess(126);
+    }
+    api->WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD rc = 0;
+    api->GetExitCodeProcess(pi.hProcess, &rc);
+    api->CloseHandle(pi.hThread);
+    api->CloseHandle(pi.hProcess);
+    api->ExitProcess(rc);
+    return 0;
+}
+#endif
 
 DWORD goape_win_entry(void) {
     struct win_api api;
@@ -901,6 +1139,11 @@ DWORD goape_win_entry(void) {
     }
 
     size_t hdr_len = (size_t)(fsz < 4096 ? fsz : 4096);
+#if defined(__x86_64__) || defined(_M_X64)
+    /* On Windows ARM64 hosts, if a native windows/arm64 payload (#z:wa) is bundled
+     * alongside windows/amd64, extract/cache it and run natively instead of under Prism. */
+    try_exec_arm64_child(&api, view, (uint64_t)fsz, hdr_len, hmap, hfile);
+#endif
     struct goape_entry e;
     if (goape_parse_entry_key((const char *)view, hdr_len, TARGET_KEY, &e) != 0) {
         api.UnmapViewOfFile(view);
@@ -909,7 +1152,7 @@ DWORD goape_win_entry(void) {
         api.ExitProcess(125);
     }
 
-    uint8_t *decomp = decompress_zstd_win_rec(&api, view, (uint64_t)fsz, &e, (const char *)view, hdr_len, 1, 0);
+    uint8_t *decomp = decompress_zstd_win_rec(&api, view, (uint64_t)fsz, &e, (const char *)view, hdr_len, HOST_BCJ_KIND, 0);
     if (!decomp) {
         api.UnmapViewOfFile(view);
         api.CloseHandle(hmap);

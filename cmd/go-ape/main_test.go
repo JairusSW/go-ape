@@ -63,6 +63,17 @@ func main() { fmt.Printf("cli-ok:%v\n", os.Args[1:]) }
 	if err := run([]string{"inspect", "--json", outPath}); err != nil {
 		t.Fatalf("go-ape inspect --json: %v", err)
 	}
+	if err := run([]string{"inspect", "--tree", outPath}); err != nil {
+		t.Fatalf("go-ape inspect --tree: %v", err)
+	}
+	hostInOut := (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") ||
+		(runtime.GOOS == "linux" && runtime.GOARCH == "amd64") ||
+		(runtime.GOOS == "windows" && runtime.GOARCH == "amd64")
+	if hostInOut {
+		if err := run([]string{"bench", "-n", "2", "--warmup", "1", outPath, "--", "hi"}); err != nil {
+			t.Fatalf("go-ape bench: %v", err)
+		}
+	}
 	if err := run([]string{"verify", outPath}); err != nil {
 		t.Fatalf("go-ape verify: %v", err)
 	}
@@ -73,7 +84,7 @@ func main() { fmt.Printf("cli-ok:%v\n", os.Args[1:]) }
 	if info, err := os.Stat(extracted); err != nil || info.Size() == 0 {
 		t.Fatalf("extracted binary invalid: %v, %v", info, err)
 	}
-	for _, sub := range []string{"pack", "inspect", "verify", "extract", "install-loader", "install-binfmt", "uninstall-binfmt"} {
+	for _, sub := range []string{"pack", "inspect", "verify", "extract", "bench", "install", "install-loader", "install-binfmt", "uninstall-binfmt"} {
 		if err := run([]string{sub, "--help"}); err != nil {
 			t.Fatalf("go-ape %s --help: %v", sub, err)
 		}
@@ -99,8 +110,8 @@ func main() { fmt.Printf("cli-ok:%v\n", os.Args[1:]) }
 	}
 
 	flagsOut := filepath.Join(dir, "flags.com")
-	if err := run([]string{"build", "-C", dir, "--targets", "linux/amd64", "-o", flagsOut, "."}); err != nil {
-		t.Fatalf("build -C: %v", err)
+	if err := run([]string{"build", "-C", dir, "--fast", "--reproducible", "--targets", "linux/amd64", "-o", flagsOut, "."}); err != nil {
+		t.Fatalf("build -C --fast --reproducible: %v", err)
 	}
 	dryOut := filepath.Join(dir, "dry.com")
 	if err := run([]string{"build", "-n", "--targets", "linux/amd64", "-o", dryOut, "."}); err != nil {
@@ -227,5 +238,19 @@ func TestPackRejectsUnknownFlagLookalike(t *testing.T) {
 	err := runPack([]string{"--no-loaders", "-o", filepath.Join(t.TempDir(), "out.com")})
 	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
 		t.Fatalf("expected unknown flag error for --no-loaders, got: %v", err)
+	}
+}
+
+func TestInstallSubcommand(t *testing.T) {
+	destDir := filepath.Join(t.TempDir(), "bin")
+	if err := run([]string{"install", "--dir", destDir, "--no-path"}); err != nil {
+		t.Fatalf("go-ape install: %v", err)
+	}
+	binName := "go-ape"
+	if runtime.GOOS == "windows" {
+		binName = "go-ape.exe"
+	}
+	if info, err := os.Stat(filepath.Join(destDir, binName)); err != nil || info.Size() == 0 {
+		t.Fatalf("installed binary missing or empty: info=%v err=%v", info, err)
 	}
 }

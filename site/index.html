@@ -39,12 +39,21 @@
     <p class="tag">build-once, run-anywhere actually portable executables for go</p>
     <p class="lede">Turn any Go or TinyGo program into <b>one file</b> that runs on Windows, macOS, Linux and BSD.</p>
 
-    <div class="install">
-      <code id="install">go install github.com/JairusSW/go-ape/cmd/go-ape@latest</code>
-      <button type="button" data-copy="install" aria-label="Copy install command">copy</button>
+    <div class="install-wrap">
+      <div class="install-tabs" role="tablist" aria-label="Install method">
+        <button type="button" role="tab" aria-selected="true" data-inst="curl">macOS / Linux</button>
+        <button type="button" role="tab" aria-selected="false" data-inst="irm">Windows</button>
+        <button type="button" role="tab" aria-selected="false" data-inst="gorun">go run</button>
+        <button type="button" role="tab" aria-selected="false" data-inst="goinstall">go install</button>
+      </div>
+      <div class="install">
+        <code id="install">curl -fsSL https://go-ape.jairus.dev/install.sh | sh</code>
+        <button type="button" data-copy="install" aria-label="Copy install command">copy</button>
+      </div>
     </div>
     <p class="cta">
-      <a class="btn" href="https://github.com/JairusSW/go-ape">Star on GitHub</a>
+      <a class="btn" href="docs/">Read the docs</a>
+      <a class="btn ghost" href="https://github.com/JairusSW/go-ape">Star on GitHub</a>
       <a class="btn ghost" href="https://github.com/JairusSW/go-ape/releases">Download a release</a>
     </p>
   </div>
@@ -149,6 +158,18 @@ res, err := goape.Build(ctx, <span class="s">"./cmd/myapp"</span>, <span class="
 </footer>
 
 <script>
+const INSTALL_CMDS = {
+  curl: 'curl -fsSL https://go-ape.jairus.dev/install.sh | sh',
+  irm: 'irm https://go-ape.jairus.dev/install.ps1 | iex',
+  gorun: 'go run github.com/JairusSW/go-ape/cmd/go-ape@latest install',
+  goinstall: 'go install github.com/JairusSW/go-ape/cmd/go-ape@latest',
+};
+for (const t of document.querySelectorAll('[data-inst]')) {
+  t.addEventListener('click', () => {
+    for (const o of document.querySelectorAll('[data-inst]')) o.setAttribute('aria-selected', String(o === t));
+    document.getElementById('install').textContent = INSTALL_CMDS[t.dataset.inst];
+  });
+}
 for (const b of document.querySelectorAll('[data-copy]')) {
   b.addEventListener('click', async () => {
     try {

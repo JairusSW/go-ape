@@ -48,6 +48,9 @@ type Options struct {
 	DisableTrimPath bool
 	// KeepSymbols disables automatic -ldflags="-s -w" (Go) / -no-debug (TinyGo) stripping.
 	KeepSymbols bool
+	// Reproducible enforces byte-for-byte reproducible builds (-trimpath and -ldflags=-buildid=
+	// even when KeepSymbols or DisableTrimPath is set, plus deterministic APE ZIP timestamps).
+	Reproducible bool
 	// Verbose streams compiler output to Stderr.
 	Verbose bool
 	// Stderr receives verbose output (defaults to os.Stderr).
@@ -286,7 +289,7 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		if !hasFlag(opts.GoFlags, "-buildvcs") && !hasFlag(targetFlags, "-buildvcs") {
 			args = append(args, "-buildvcs=false")
 		}
-		if !opts.DisableTrimPath && !hasFlag(opts.GoFlags, "-trimpath") && !hasFlag(targetFlags, "-trimpath") {
+		if (!opts.DisableTrimPath || opts.Reproducible) && !hasFlag(opts.GoFlags, "-trimpath") && !hasFlag(targetFlags, "-trimpath") {
 			args = append(args, "-trimpath")
 		}
 		allFlags := append(append([]string(nil), opts.GoFlags...), targetFlags...)
@@ -304,6 +307,8 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		}
 		if !opts.KeepSymbols {
 			allFlags = injectStripLDFlags(allFlags)
+		} else if opts.Reproducible {
+			allFlags = injectBuildIDLDFlags(allFlags)
 		}
 		args = append(args, allFlags...)
 		args = append(args, "-o", binPath)
@@ -347,6 +352,39 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		return err
 	}
 	return nil
+}
+
+func injectBuildIDLDFlags(flags []string) []string {
+	out := make([]string, 0, len(flags)+2)
+	found := false
+	for i := 0; i < len(flags); i++ {
+		f := flags[i]
+		if f == "-ldflags" && i+1 < len(flags) {
+			found = true
+			out = append(out, "-ldflags", appendBuildIDFlag(flags[i+1]))
+			i++
+			continue
+		}
+		if strings.HasPrefix(f, "-ldflags=") {
+			found = true
+			out = append(out, "-ldflags="+appendBuildIDFlag(strings.TrimPrefix(f, "-ldflags=")))
+			continue
+		}
+		out = append(out, f)
+	}
+	if !found {
+		out = append(out, "-ldflags=-buildid=")
+	}
+	return out
+}
+
+func appendBuildIDFlag(existing string) string {
+	for _, f := range strings.Fields(existing) {
+		if f == "-buildid" || strings.HasPrefix(f, "-buildid=") {
+			return existing
+		}
+	}
+	return strings.TrimSpace(existing + " -buildid=")
 }
 
 func injectStripLDFlags(flags []string) []string {

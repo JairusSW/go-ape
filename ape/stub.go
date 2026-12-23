@@ -123,6 +123,8 @@ func loaderTargetCode(osName, arch string) string {
 		return "fx"
 	case "windows/amd64":
 		return "wx"
+	case "windows/arm64":
+		return "wa"
 	default:
 		return ""
 	}

@@ -811,7 +811,19 @@ func newCapeMatchCache(blen int) *capeMatchCache {
 	}
 }
 
-func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, blockEnd int, initRep [4]int32, cm *capeCostModel) ([]capeSeq, [4]int32) {
+func capeLevelParams(level int) (steps3, steps4, steps6 int) {
+	switch level {
+	case 1:
+		return 8, 20, 24
+	case 3:
+		return 64, 192, 256
+	default:
+		return 32, 96, 128
+	}
+}
+
+func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, blockEnd int, initRep [4]int32, cm *capeCostModel, level int) ([]capeSeq, [4]int32) {
+	steps3Max, steps4Max, steps6Max := capeLevelParams(level)
 	data := mf.buf
 	blen := blockEnd - blockStart
 	dp := make([]capeDPState, blen+1)
@@ -997,7 +1009,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			bestAligned := false
 			if rem >= 3 {
 				p := mf.prev3[pos]
-				for steps := 0; p >= 0 && steps < 32; steps++ {
+				for steps := 0; p >= 0 && steps < steps3Max; steps++ {
 					off := pos - int(p)
 					if off > (1 << 19) {
 						break
@@ -1031,7 +1043,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			if rem >= 4 && bestLen < 128 && bestLen < lim {
 				p := mf.prev4[pos]
 				v0 := binary.LittleEndian.Uint32(data[pos:])
-				for steps := 0; p >= 0 && steps < 96; steps++ {
+				for steps := 0; p >= 0 && steps < steps4Max; steps++ {
 					off := pos - int(p)
 					if off > (1 << 23) {
 						break
@@ -1069,7 +1081,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 				p := mf.prev6[pos]
 				v0 := binary.LittleEndian.Uint32(data[pos:])
 				v1 := binary.LittleEndian.Uint16(data[pos+4:])
-				for steps := 0; p >= 0 && steps < 128; steps++ {
+				for steps := 0; p >= 0 && steps < steps6Max; steps++ {
 					off := pos - int(p)
 					if off > (1 << 23) {
 						break
@@ -1621,6 +1633,10 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [4]i
 }
 
 func capeEncodeFrame(dict, chunk []byte, isARM64 bool) []byte {
+	return capeEncodeFrameLevel(dict, chunk, isARM64, 2)
+}
+
+func capeEncodeFrameLevel(dict, chunk []byte, isARM64 bool, level int) []byte {
 	mf := newCapeMatchFinder(dict, chunk)
 	var fbuf []byte
 	rep := [4]int32{1, 4, 8, 16}
@@ -1649,19 +1665,43 @@ func capeEncodeFrame(dict, chunk []byte, isARM64 bool) []byte {
 			continue
 		}
 
+		if level == 1 {
+			// Fast mode: single DP pass with shallow chains, no match cache needed.
+			cm0 := capeDefaultCosts(dMode, 0)
+			seqs0, rep0 := capeOptimalParse(mf, nil, mf.dlen+bs, mf.dlen+be, rep, &cm0, 1)
+			bestBlk, bestSt, bestUpd := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqs0, &prev)
+			fbuf = append(fbuf, bestBlk...)
+			if bestUpd {
+				rep = rep0
+			}
+			prev = bestSt
+			continue
+		}
+
 		mc := newCapeMatchCache(be - bs)
 		cm0 := capeDefaultCosts(dMode, 0)
-		seqs0, _ := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cm0)
+		seqs0, _ := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cm0, level)
 
 		cmA := capeUpdateCosts(mf, mf.dlen+bs, rep, seqs0, dMode, 0)
-		seqsA, repA := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmA)
+		seqsA, repA := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmA, level)
 		bestBlk, bestSt, bestUpd := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqsA, &prev)
 		bestRep := repA
+
+		if level >= 3 {
+			// Best mode: extra refinement DP pass using converged costs from pass 2.
+			cmB := capeUpdateCosts(mf, mf.dlen+bs, rep, seqsA, dMode, 0)
+			seqsB, repB := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmB, level)
+			bB, stB, updB := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqsB, &prev)
+			if len(bB) < len(bestBlk) {
+				bestBlk, bestSt, bestUpd, bestRep = bB, stB, updB, repB
+				seqsA = seqsB
+			}
+		}
 
 		// Cheap cached DP pass with raw literal costs (dFirst=0) when raw/4-lane raw won!
 		if bestSt.litMode == 0 || bestSt.litMode == 3 {
 			cmRaw := capeUpdateCosts(mf, mf.dlen+bs, rep, seqsA, 0, 0)
-			seqsR, repR := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmRaw)
+			seqsR, repR := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmRaw, level)
 			bR, stR, updR := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqsR, &prev)
 			if len(bR) < len(bestBlk) {
 				bestBlk, bestSt, bestUpd, bestRep = bR, stR, updR, repR
@@ -1721,8 +1761,14 @@ func capeFrameRanges(n int) [][2]int {
 	return out
 }
 
-// capeBytes compresses src into a multi-frame CAPE container (1, 4, or asymmetric 8 parallel frames).
+// capeBytes compresses src into a multi-frame CAPE container at the default level (2).
 func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
+	return capeBytesLevel(src, dict, isARM64, 2)
+}
+
+// capeBytesLevel compresses src into a multi-frame CAPE container at the given level
+// (1=fast, 2/0=default, 3=best).
+func capeBytesLevel(src, dict []byte, isARM64 bool, level int) ([]byte, error) {
 	if len(src) == 0 {
 		out := make([]byte, capeHdrSize+capeEntSize)
 		binary.LittleEndian.PutUint32(out[0:4], capeMagic)
@@ -1750,7 +1796,7 @@ func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			frames[idx] = capeEncodeFrame(dict, s, isARM64)
+			frames[idx] = capeEncodeFrameLevel(dict, s, isARM64, level)
 		}(i, sl)
 	}
 	wg.Wait()
@@ -1775,9 +1821,15 @@ func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
 	return out, nil
 }
 
-// exdiffCompressCape encodes newData as parallel CAPE-compressed GXDF chunks against sidx,
-// using the exact same capeFrameRanges boundaries as bcjX86EncodeChunkedFor.
+// exdiffCompressCape encodes newData as parallel CAPE-compressed GXDF chunks against sidx
+// at the default compression level (2).
 func exdiffCompressCape(sidx *suffixIndex, newData []byte, isARM64 bool) ([]byte, error) {
+	return exdiffCompressCapeLevel(sidx, newData, isARM64, 2)
+}
+
+// exdiffCompressCapeLevel encodes newData as parallel CAPE-compressed GXDF chunks against sidx
+// at the given CAPE compression level (1=fast, 2/0=default, 3=best).
+func exdiffCompressCapeLevel(sidx *suffixIndex, newData []byte, isARM64 bool, level int) ([]byte, error) {
 	if len(newData) == 0 {
 		return nil, errors.New("exdiff: empty payload")
 	}
@@ -1791,7 +1843,7 @@ func exdiffCompressCape(sidx *suffixIndex, newData []byte, isARM64 bool) ([]byte
 			defer wg.Done()
 			ch := exdiffEncodeChunk(sidx, newData[rng[0]:rng[1]], uint32(rng[0]))
 			chunks[idx] = ch
-			frames[idx] = capeEncodeFrame(nil, ch, isARM64)
+			frames[idx] = capeEncodeFrameLevel(nil, ch, isARM64, level)
 		}(i, r)
 	}
 	wg.Wait()

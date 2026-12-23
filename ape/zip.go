@@ -232,7 +232,7 @@ func appendZipOverlay(buf *bytes.Buffer, baseOffset int64, prepared []preparedUn
 		extra := makeAlignExtra(int64(localHeaderStart), len(name), zipPayloadAlign)
 		stub.assetLength = int64(archive.Len())
 		w, err := zw.CreateRaw(&zip.FileHeader{
-			Name: name, Method: zip.Store, Extra: extra, CRC32: crc32.ChecksumIEEE(archive.Bytes()),
+			Name: name, Method: zip.Store, Modified: fixedTime, Extra: extra, CRC32: crc32.ChecksumIEEE(archive.Bytes()),
 			CompressedSize64: uint64(archive.Len()), UncompressedSize64: uint64(archive.Len()),
 		})
 		if err != nil {

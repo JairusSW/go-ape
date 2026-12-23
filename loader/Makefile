@@ -66,7 +66,7 @@ freebsd: ../ape/loaders/freebsd_amd64.bin.gz ../ape/loaders/freebsd_arm64.bin.gz
 	gzip -9 -n -c ../ape/loaders/.freebsd_arm64.bin > $@
 	rm -f ../ape/loaders/.freebsd_arm64.bin
 
-windows: ../ape/loaders/windows_amd64.bin.gz
+windows: ../ape/loaders/windows_amd64.bin.gz ../ape/loaders/windows_arm64.bin.gz
 
 ../ape/loaders/windows_amd64.bin.gz: loader_windows.c goape_hdr.h third_party/zstddeclib.c
 	@mkdir -p ../ape/loaders
@@ -80,12 +80,25 @@ windows: ../ape/loaders/windows_amd64.bin.gz
 	gzip -9 -n -c ../ape/loaders/.windows_amd64.bin > $@
 	rm -f ../ape/loaders/.windows_amd64.obj ../ape/loaders/.windows_amd64.bin
 
+../ape/loaders/windows_arm64.bin.gz: loader_windows.c goape_hdr.h third_party/zstddeclib.c
+	@mkdir -p ../ape/loaders
+	clang --target=aarch64-pc-windows-msvc -Oz -ffreestanding -fno-stack-protector \
+		-mno-stack-arg-probe -Ifreestanding_inc -Wall -Wextra \
+		-c -o ../ape/loaders/.windows_arm64.obj loader_windows.c
+	lld-link /entry:goape_win_entry /subsystem:console /nodefaultlib \
+		/base:0x170000000 /fixed:no /dynamicbase /nxcompat \
+		/merge:.rdata=.text /filealign:512 /opt:ref /opt:icf \
+		/out:../ape/loaders/.windows_arm64.bin ../ape/loaders/.windows_arm64.obj
+	gzip -9 -n -c ../ape/loaders/.windows_arm64.bin > $@
+	rm -f ../ape/loaders/.windows_arm64.obj ../ape/loaders/.windows_arm64.bin
+
 lzma: ../ape/loaders/darwin_universal_lzma.bin.gz \
       ../ape/loaders/linux_amd64_lzma.bin.gz \
       ../ape/loaders/linux_arm64_lzma.bin.gz \
       ../ape/loaders/freebsd_amd64_lzma.bin.gz \
       ../ape/loaders/freebsd_arm64_lzma.bin.gz \
-      ../ape/loaders/windows_amd64_lzma.bin.gz
+      ../ape/loaders/windows_amd64_lzma.bin.gz \
+      ../ape/loaders/windows_arm64_lzma.bin.gz
 
 LZMA_FREESTANDING_CFLAGS = -O2 -ffreestanding -nostdlib -static \
 	-fno-stack-protector -fno-asynchronous-unwind-tables \
@@ -149,12 +162,25 @@ LZMA_DARWIN_CFLAGS = -O2 -DGOAPE_USE_LZMA -mmacosx-version-min=11.0 \
 	gzip -9 -n -c ../ape/loaders/.windows_amd64_lzma.bin > $@
 	rm -f ../ape/loaders/.windows_amd64_lzma.obj ../ape/loaders/.windows_amd64_lzma.bin
 
+../ape/loaders/windows_arm64_lzma.bin.gz: loader_windows.c goape_hdr.h third_party/lzmadec.h
+	@mkdir -p ../ape/loaders
+	clang --target=aarch64-pc-windows-msvc -O2 -DGOAPE_USE_LZMA -ffreestanding -fno-stack-protector \
+		-mno-stack-arg-probe -Ifreestanding_inc -Wall -Wextra \
+		-c -o ../ape/loaders/.windows_arm64_lzma.obj loader_windows.c
+	lld-link /entry:goape_win_entry /subsystem:console /nodefaultlib \
+		/base:0x170000000 /fixed:no /dynamicbase /nxcompat \
+		/merge:.rdata=.text /filealign:512 /opt:ref /opt:icf \
+		/out:../ape/loaders/.windows_arm64_lzma.bin ../ape/loaders/.windows_arm64_lzma.obj
+	gzip -9 -n -c ../ape/loaders/.windows_arm64_lzma.bin > $@
+	rm -f ../ape/loaders/.windows_arm64_lzma.obj ../ape/loaders/.windows_arm64_lzma.bin
+
 cape: ../ape/loaders/darwin_universal_cape.bin.gz \
       ../ape/loaders/linux_amd64_cape.bin.gz \
       ../ape/loaders/linux_arm64_cape.bin.gz \
       ../ape/loaders/freebsd_amd64_cape.bin.gz \
       ../ape/loaders/freebsd_arm64_cape.bin.gz \
-      ../ape/loaders/windows_amd64_cape.bin.gz
+      ../ape/loaders/windows_amd64_cape.bin.gz \
+      ../ape/loaders/windows_arm64_cape.bin.gz
 
 CAPE_DARWIN_ARM64_CFLAGS = -O2 -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector -fomit-frame-pointer \
@@ -211,6 +237,18 @@ CAPE_DARWIN_AMD64_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 		/out:../ape/loaders/.windows_amd64_cape.bin ../ape/loaders/.windows_amd64_cape.obj
 	gzip -9 -n -c ../ape/loaders/.windows_amd64_cape.bin > $@
 	rm -f ../ape/loaders/.windows_amd64_cape.obj ../ape/loaders/.windows_amd64_cape.bin
+
+../ape/loaders/windows_arm64_cape.bin.gz: loader_windows.c goape_hdr.h third_party/capedec.h
+	@mkdir -p ../ape/loaders
+	clang --target=aarch64-pc-windows-msvc -Os -DGOAPE_USE_CAPE -ffreestanding -fno-stack-protector \
+		-mno-stack-arg-probe -Ifreestanding_inc -Wall -Wextra \
+		-c -o ../ape/loaders/.windows_arm64_cape.obj loader_windows.c
+	lld-link /entry:goape_win_entry /subsystem:console /nodefaultlib \
+		/base:0x170000000 /fixed:no /dynamicbase /nxcompat \
+		/merge:.rdata=.text /filealign:512 /opt:ref /opt:icf \
+		/out:../ape/loaders/.windows_arm64_cape.bin ../ape/loaders/.windows_arm64_cape.obj
+	gzip -9 -n -c ../ape/loaders/.windows_arm64_cape.bin > $@
+	rm -f ../ape/loaders/.windows_arm64_cape.obj ../ape/loaders/.windows_arm64_cape.bin
 
 clean:
 	rm -f ../ape/loaders/*.bin ../ape/loaders/*.bin.gz

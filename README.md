@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://go-ape.jairus.dev">website</a> ·
+  <a href="https://go-ape.jairus.dev/docs/">docs</a> ·
   <a href="#build-an-executable">quick start</a> ·
   <a href="#use-go-ape-from-go">go library</a> ·
   <a href="#performance">benchmarks</a> ·
@@ -37,9 +39,27 @@
 
 ## Install
 
-Install the CLI with Go:
+**macOS & Linux** (installs to `~/.go-ape/bin` and adds to `PATH`):
 
 ```sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+# Pin a specific version:
+GOAPE_VERSION=v0.2.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+```
+
+**Windows (PowerShell)** (installs to `%USERPROFILE%\.go-ape\bin` and adds to User `PATH`):
+
+```powershell
+irm https://go-ape.jairus.dev/install.ps1 | iex
+# Pin a specific version:
+$env:GOAPE_VERSION="v0.2.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+```
+
+**With Go** (`go run` installs into `~/.go-ape/bin` and configures `PATH`, or use `go install`):
+
+```sh
+go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
+# or classic go install:
 go install github.com/JairusSW/go-ape/cmd/go-ape@latest
 ```
 
@@ -121,7 +141,7 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 ## Performance
 
-Up and to the right is better. CAPE is a custom-built compression algorithm made and tuned specifically for [αcτµαlly pδrταblε εxεcµταblεs](https://jart.dev/ape.html), thus the name: Compress-APEs! I'd reccomend you use it.
+Up and to the right is better. CAPE is a custom-built compression algorithm made and tuned specifically for [αcτµαlly pδrταblε εxεcµταblεs](https://jart.dev/ape.html), thus the name: Compress-APEs! I'd recommend you use it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/startup-dark.svg">
@@ -185,7 +205,7 @@ Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm
 | **IBM PC BIOS** | ✗ | ✗ | ✗ | ✓² | ✗ | ✗ | ✗ | ✗ | ✗ |
 
 Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `linux/{amd64,arm64}` (others are opt-in via `--os`, `--arch`, `--targets`, or `--bios`).  
-¹ `windows/amd64` runs natively on x64 and via Prism on ARM64 Windows (only one PE32+ image can sit at offset `0`).  
+¹ `windows/amd64` runs natively on x64 and via Prism on ARM64 Windows; include `windows/arm64` alone for native ARM64 in-RAM execution, or include both together to run natively on both x64 and ARM64 Windows.  
 ² 16-bit x86 real-mode MBR in sector 0 (`0x55AA`).
 
 </details>
