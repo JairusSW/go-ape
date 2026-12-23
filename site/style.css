@@ -85,7 +85,7 @@ section picture img { width: 100%; }
 @media (max-width: 700px) {
   section picture { display: block; overflow-x: auto; margin-inline: -20px; padding-inline: 20px; scrollbar-width: thin; }
   section picture img { width: 640px; max-width: none; }
-  .links a:not(:last-child) { display: none; }
+  .links a:not(.keep) { display: none; }
   .install code { font-size: 13px; }
   body { font-size: 17px; }
 }
