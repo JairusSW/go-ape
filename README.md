@@ -84,11 +84,11 @@ Run the exact same file everywhere:
 
 ## How it works
 
-Here's `hello.com` from above, all 1.64 MiB of it. The first build for Windows and for macOS is stored whole. The others are stored as differences from those, so they take up much less room.
+Here's `hello.com` from above, all 1.74 MiB of it. Only the macOS `arm64` build is stored whole. The others reuse what they can from it or from each other, so most of them take up much less room.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/inside-dark.svg">
-  <img src=".github/images/readme/inside-light.svg" alt="What is inside the 1.64 MiB hello.com file: Windows amd64 559 KiB, macOS arm64 502 KiB, macOS amd64 215 KiB, Linux amd64 187 KiB, Linux arm64 134 KiB, plus loaders and zip data" width="100%">
+  <img src=".github/images/readme/inside-light.svg" alt="What is inside the 1.74 MiB hello.com file: Windows amd64 223 KiB, macOS arm64 570 KiB, macOS amd64 200 KiB, Linux amd64 523 KiB, Linux arm64 152 KiB, plus loaders and zip data" width="100%">
 </picture>
 
 When running, the OS reads the header, selects the proper operating system and arch combo, drops that into memory, and runs it! With `--auto-assimilate` (or `--assimilate`), it extracts the underlying native executable and replaces itself, so later launches are *fully native*!
@@ -96,16 +96,16 @@ When running, the OS reads the header, selects the proper operating system and a
 <details>
 <summary><b>File layout & technical breakdown</b></summary>
 
-Inside the `1.64 MiB` (`1,716,679` bytes) 5-platform `hello.com` APE (`--compress lzma`):
+Inside the `1.74 MiB` (`1,828,277` bytes) 5-platform `hello.com` APE (v0.2.0, default `--compress cape`):
 
 | Component | Stored Size | Storage |
 | --- | ---: | --- |
-| `windows/amd64` | `559 KiB` (`572,456 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
-| `darwin/arm64` | `502 KiB` (`514,043 B`) | Depth-0 root (BCJ + 4-frame LZMA1) |
-| `darwin/amd64` | `215 KiB` (`220,271 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
-| `linux/amd64` | `187 KiB` (`191,695 B`) | Depth-1 EXDiff from `windows/amd64` + BCJ + LZMA1 |
-| `linux/arm64` | `134 KiB` (`137,113 B`) | Depth-1 EXDiff from `darwin/arm64` + BCJ + LZMA1 |
-| Native loaders + headers + PKZIP metadata | `~79 KiB` (`81,101 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
+| `windows/amd64` | `223 KiB` (`228,407 B`) | EXDiff from `linux/amd64` + BCJ + CAPE |
+| `darwin/arm64` | `570 KiB` (`583,366 B`) | Depth-0 root (BCJ + CAPE) |
+| `darwin/amd64` | `200 KiB` (`204,990 B`) | EXDiff from `linux/amd64` + BCJ + CAPE |
+| `linux/amd64` | `523 KiB` (`535,285 B`) | `amd64` root (BCJ + CAPE, with `darwin/arm64` as its dictionary) |
+| `linux/arm64` | `152 KiB` (`155,375 B`) | EXDiff from `darwin/arm64` + BCJ + CAPE |
+| Native loaders + headers + PKZIP metadata | `~118 KiB` (`120,854 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
 
 Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
 

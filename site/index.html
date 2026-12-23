@@ -93,10 +93,10 @@
 
 <section class="wrap">
   <h2>What's inside</h2>
-  <p>Windows and macOS are stored whole. The rest are stored as differences from those, so each extra platform costs very little.</p>
+  <p>Only one build is stored whole. The rest reuse what they can from it or from each other, so most extra platforms cost very little.</p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/inside-dark.svg">
-    <img src="img/inside-light.svg" alt="What is inside the 1.64 MiB hello.com file: one block per platform, plus loaders and zip data" width="880" height="134">
+    <img src="img/inside-light.svg" alt="What is inside the 1.74 MiB hello.com file: one block per platform, plus loaders and zip data" width="880" height="134">
   </picture>
   <p>It's also a zip file. Bundle assets in with <code>--asset</code> and read them back from any OS.</p>
 </section>
