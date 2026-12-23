@@ -492,7 +492,21 @@ static void zstd_frame_worker(void *arg) {
 #ifdef GOAPE_USE_CAPE
 static struct goape_cape_state *g_cape_states = 0;
 static size_t g_cape_states_bytes = 0;
+static uint32_t g_cape_states_cap = 0;
 #endif
+
+struct linux_pctab_job {
+    uint8_t *buf;
+    size_t   len;
+    size_t   gidx;
+    uint8_t *scratch;
+    size_t   scratch_len;
+};
+
+static void linux_pctab_worker(void *arg) {
+    struct linux_pctab_job *j = (struct linux_pctab_job *)arg;
+    goape_gopcln_decode_pctab_at(j->buf, j->len, j->gidx, j->scratch, j->scratch_len);
+}
 
 static int decompress_zstd_buf(
     uint8_t *out, size_t out_len,
@@ -546,12 +560,19 @@ static int decompress_zstd_buf(
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
     size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
     if (data_off > src_len) return -1;
-    if (!g_cape_states) {
-        size_t need = (size_t)MAX_ZSTD_THREADS * sizeof(struct goape_cape_state);
+    if (!g_cape_states || g_cape_states_cap < nf) {
+        if (g_cape_states) {
+            sys2(SYS_munmap, (long)(uintptr_t)g_cape_states, (long)g_cape_states_bytes);
+            g_cape_states = 0;
+            g_cape_states_bytes = 0;
+            g_cape_states_cap = 0;
+        }
+        size_t need = (size_t)nf * sizeof(struct goape_cape_state);
         long m = sys6(SYS_mmap, 0, (long)need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (!mmap_ok(m)) return -1;
         g_cape_states = (struct goape_cape_state *)(uintptr_t)m;
         g_cape_states_bytes = need;
+        g_cape_states_cap = nf;
     }
     struct goape_cape_state *cape_states = g_cape_states;
     sp = data_off;
@@ -798,11 +819,52 @@ static uint8_t *decompress_zstd_rec(
     }
 
     int rc = decompress_zstd_buf((uint8_t *)(uintptr_t)out, (size_t)e->raw, fbytes + e->off, (size_t)e->len, dict_ptr, dict_len, bcj, exdiff);
-    if (dict_map_len) sys2(SYS_munmap, dict_map, (long)dict_map_len);
     if (rc != 0) {
+        if (dict_map_len) sys2(SYS_munmap, dict_map, (long)dict_map_len);
         sys2(SYS_munmap, out, (long)e->raw);
         return 0;
     }
+    if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
+        size_t gidx = goape_gopcln_find_magic((const uint8_t *)(uintptr_t)out, (size_t)e->raw);
+        if (gidx != (size_t)-1) {
+            size_t pcl = goape_gopcln_pctab_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+            uint8_t *sc = 0;
+            long sc_map = -1;
+#ifdef GOAPE_USE_CAPE
+            if (pcl > 0 && g_cape_states && g_cape_states_bytes >= pcl) {
+                sc = (uint8_t *)g_cape_states;
+            }
+#endif
+            if (pcl > 0 && !sc) {
+                sc_map = sys6(SYS_mmap, 0, (long)pcl, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (mmap_ok(sc_map)) sc = (uint8_t *)(uintptr_t)sc_map;
+            }
+            if (pcl > 0 && sc) {
+                struct linux_pctab_job pjob = { (uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, pcl };
+                int ctid = 1;
+                long tid = spawn_thread(linux_pctab_worker, &pjob,
+                                        g_worker_stacks[0] + sizeof(g_worker_stacks[0]), &ctid);
+                /* Overlap dict munmap + gopcln meta decode while pctab runs on worker thread! */
+                if (dict_map_len) {
+                    sys2(SYS_munmap, dict_map, (long)dict_map_len);
+                    dict_map_len = 0;
+                }
+                goape_gopcln_decode_meta_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+                if (tid > 0) {
+                    int v;
+                    while ((v = __atomic_load_n(&ctid, __ATOMIC_ACQUIRE)) != 0) {
+                        sys4(SYS_futex, (long)(uintptr_t)&ctid, FUTEX_WAIT, v, 0);
+                    }
+                } else {
+                    goape_gopcln_decode_pctab_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, pcl);
+                }
+            } else {
+                goape_gopcln_decode_meta_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+            }
+            if (mmap_ok(sc_map)) sys2(SYS_munmap, sc_map, (long)pcl);
+        }
+    }
+    if (dict_map_len) sys2(SYS_munmap, dict_map, (long)dict_map_len);
     return (uint8_t *)(uintptr_t)out;
 }
 
@@ -815,6 +877,7 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
         sys2(SYS_munmap, (long)(uintptr_t)g_cape_states, (long)g_cape_states_bytes);
         g_cape_states = 0;
         g_cape_states_bytes = 0;
+        g_cape_states_cap = 0;
     }
 #endif
     sys2(SYS_munmap, fmap, (long)file_size);

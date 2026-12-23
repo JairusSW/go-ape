@@ -415,26 +415,32 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             break;
         case REBASE_OPCODE_DO_REBASE_IMM_TIMES:
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
-            for (uint8_t i = 0; i < imm; i++) {
-                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
-                uint64_t val;
-                memcpy(&val, seg_base + seg_offset, 8);
-                val = (uint64_t)((int64_t)val + slide);
-                memcpy(seg_base + seg_offset, &val, 8);
-                seg_offset += 8;
+            if (imm > 0) {
+                if (__builtin_expect(seg_offset > seg_limit || (uint64_t)(imm - 1) * 8 > seg_limit - seg_offset, 0)) return -1;
+                uint64_t *wp = (uint64_t *)(void *)(seg_base + seg_offset);
+                for (uint8_t i = 0; i < imm; i++) {
+                    uint64_t val;
+                    memcpy(&val, wp + i, 8);
+                    val = (uint64_t)((int64_t)val + slide);
+                    memcpy(wp + i, &val, 8);
+                }
+                seg_offset += (uint64_t)imm * 8;
             }
             break;
         case REBASE_OPCODE_DO_REBASE_ULEB_TIMES: {
             uint64_t count;
             if (read_uleb128(&p, end, &count) != 0) return -1;
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
-            for (uint64_t i = 0; i < count; i++) {
-                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
-                uint64_t val;
-                memcpy(&val, seg_base + seg_offset, 8);
-                val = (uint64_t)((int64_t)val + slide);
-                memcpy(seg_base + seg_offset, &val, 8);
-                seg_offset += 8;
+            if (count > 0) {
+                if (__builtin_expect(seg_offset > seg_limit || (count - 1) > (seg_limit - seg_offset) / 8, 0)) return -1;
+                uint64_t *wp = (uint64_t *)(void *)(seg_base + seg_offset);
+                for (uint64_t i = 0; i < count; i++) {
+                    uint64_t val;
+                    memcpy(&val, wp + i, 8);
+                    val = (uint64_t)((int64_t)val + slide);
+                    memcpy(wp + i, &val, 8);
+                }
+                seg_offset += count * 8;
             }
             break;
         }
@@ -764,7 +770,7 @@ static void jump_unixthread_x86_64(uintptr_t entry, int argc, char **vec, size_t
  */
 #ifdef GOAPE_USE_CAPE
 #define MAX_ZSTD_THREADS 16
-#define MAX_CAPE_WORKERS 8
+#define MAX_CAPE_WORKERS 12
 #else
 #define MAX_ZSTD_THREADS 4
 #endif
@@ -861,6 +867,48 @@ static void *zstd_frame_worker(void *arg) {
     return NULL;
 }
 
+static size_t g_gopcln_fileoff = (size_t)-1;
+static size_t g_gopcln_filesz = 0;
+static int    g_gopcln_pctab_done = 0;
+static int    g_gopcln_meta_done = 0;
+
+#ifdef GOAPE_USE_CAPE
+/* Scan Mach-O Frame 0 header for __gopclntab offset/size BEFORE dlopen() so worker
+ * threads can start gopcln decode as soon as the __gopclntab frames complete! */
+static void scan_macho_gopcln(const uint8_t *buf, size_t len) {
+    if (len < sizeof(struct mach_header_64)) return;
+    struct mach_header_64 mh;
+    memcpy(&mh, buf, sizeof(mh));
+    if (mh.magic != MH_MAGIC_64 || mh.cputype != HOST_CPU_TYPE ||
+        mh.filetype != MH_EXECUTE || (mh.flags & MH_PIE) == 0 ||
+        mh.sizeofcmds == 0 || mh.sizeofcmds > 1024 * 1024 ||
+        sizeof(mh) + (uint64_t)mh.sizeofcmds > len) {
+        return;
+    }
+    const uint8_t *cur = buf + sizeof(mh);
+    const uint8_t *end = cur + mh.sizeofcmds;
+    for (uint32_t i = 0; i < mh.ncmds; i++) {
+        if (cur + sizeof(struct load_command) > end) break;
+        const struct load_command *lc = (const struct load_command *)cur;
+        if (lc->cmdsize < sizeof(struct load_command) || cur + lc->cmdsize > end) break;
+        if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(struct segment_command_64)) {
+            const struct segment_command_64 *sc = (const struct segment_command_64 *)cur;
+            if (sizeof(struct segment_command_64) + (size_t)sc->nsects * sizeof(struct section_64) <= lc->cmdsize) {
+                const struct section_64 *secs = (const struct section_64 *)(sc + 1);
+                for (uint32_t s = 0; s < sc->nsects; s++) {
+                    if (strncmp(secs[s].sectname, "__gopclntab", 16) == 0 && secs[s].offset > 0 && secs[s].size >= 128) {
+                        g_gopcln_fileoff = (size_t)secs[s].offset;
+                        g_gopcln_filesz = (size_t)secs[s].size;
+                        return;
+                    }
+                }
+            }
+        }
+        cur += lc->cmdsize;
+    }
+}
+#endif
+
 /* Pre-load non-libSystem Mach-O dylibs (e.g. Security/CoreFoundation) from Frame 0
  * while worker threads decode Frames 1..N in parallel! */
 static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
@@ -899,20 +947,115 @@ static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
     }
 }
 
+struct pctab_async_job {
+    uint8_t *buf;
+    size_t   len;
+    size_t   gidx;
+    uint8_t *scratch;
+    size_t   scratch_len;
+    int      scratch_alloc;
+};
+
+static pthread_t g_pctab_thread;
+static int       g_pctab_active = 0;
+static struct pctab_async_job g_pctab_job;
+static size_t    g_pctab_range_start = 0;
+static size_t    g_pctab_range_end = 0;
+
+static void *pctab_async_worker(void *arg) {
+    struct pctab_async_job *j = (struct pctab_async_job *)arg;
+    goape_gopcln_decode_pctab_at(j->buf, j->len, j->gidx, j->scratch, j->scratch_len);
+    return NULL;
+}
+
 #ifdef GOAPE_USE_CAPE
 static struct goape_cape_state *g_cape_states = NULL;
 static size_t g_cape_states_bytes = 0;
+#endif
 
+static void release_cape_states(void) {
+#ifdef GOAPE_USE_CAPE
+    if (g_cape_states) {
+        munmap(g_cape_states, g_cape_states_bytes);
+        g_cape_states = NULL;
+        g_cape_states_bytes = 0;
+    }
+#endif
+}
+
+static void join_pctab_async(void) {
+    if (g_pctab_active) {
+        pthread_join(g_pctab_thread, NULL);
+        if (g_pctab_job.scratch_alloc && g_pctab_job.scratch) {
+            free(g_pctab_job.scratch);
+            g_pctab_job.scratch = NULL;
+            g_pctab_job.scratch_alloc = 0;
+        }
+        g_pctab_active = 0;
+        g_pctab_range_start = 0;
+        g_pctab_range_end = 0;
+    }
+    release_cape_states();
+}
+
+#ifdef GOAPE_USE_CAPE
 struct cape_work_pool {
     struct zstd_frame_job *jobs;
     int                    nframes;
     int                    next_idx;
+    uint8_t               *out_buf;
+    size_t                 out_len;
+    int                    want_gopcln;
+    uint32_t               done_mask;
+    uint32_t               all_mask;
+    uint32_t               gopcln_mask;
+    size_t                 gopcln_idx;
+    int                    gopcln_ready;
+    int                    predl_done;
+    int                    pctab_claimed;
+    int                    meta_claimed;
+    int                    pctab_done;
+    int                    meta_done;
 };
 
 struct cape_worker_arg {
     struct cape_work_pool   *pool;
     struct goape_cape_state *st;
 };
+
+static void try_inpool_gopcln(struct cape_work_pool *pool, struct goape_cape_state *st) {
+    if (!pool->want_gopcln) return;
+    if (!__atomic_load_n(&pool->gopcln_ready, __ATOMIC_ACQUIRE)) return;
+    uint32_t mask = pool->gopcln_mask;
+    uint32_t done = __atomic_load_n(&pool->done_mask, __ATOMIC_ACQUIRE);
+    if (mask == 0 || (done & mask) != mask) return;
+    /* Only run pctab inside the pool if other frames or pre_dlopen are STILL in flight!
+     * Otherwise exit immediately so pctab overlaps with in_place + fixups + mprotect(__TEXT). */
+    int still_busy = ((done & pool->all_mask) != pool->all_mask) ||
+                     !__atomic_load_n(&pool->predl_done, __ATOMIC_ACQUIRE);
+    if (!still_busy) return;
+
+    size_t gidx = pool->gopcln_idx;
+    if (gidx + 128 > pool->out_len || goape_rd32_le(pool->out_buf + gidx) != 0xfffffff1u) return;
+
+    if (__atomic_exchange_n(&pool->pctab_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
+        size_t pcl = goape_gopcln_pctab_len_at(pool->out_buf, pool->out_len, gidx);
+        if (pcl > 0) {
+            uint8_t *sc = (pcl <= sizeof(*st)) ? (uint8_t *)st : (uint8_t *)malloc(pcl);
+            if (sc) {
+                goape_gopcln_decode_pctab_at(pool->out_buf, pool->out_len, gidx, sc, pcl);
+                if (sc != (uint8_t *)st) free(sc);
+                __atomic_store_n(&pool->pctab_done, 1, __ATOMIC_RELEASE);
+            }
+        } else {
+            __atomic_store_n(&pool->pctab_done, 1, __ATOMIC_RELEASE);
+        }
+    }
+    if (__atomic_exchange_n(&pool->meta_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
+        goape_gopcln_decode_meta_at(pool->out_buf, pool->out_len, gidx);
+        __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
+    }
+}
 
 static void *cape_pool_worker(void *arg) {
     struct cape_worker_arg *wa = (struct cape_worker_arg *)arg;
@@ -922,13 +1065,29 @@ static void *cape_pool_worker(void *arg) {
         if (idx >= pool->nframes) break;
         pool->jobs[idx].cape_st = wa->st;
         zstd_frame_worker(&pool->jobs[idx]);
+        if (pool->jobs[idx].ok && idx < 32) {
+            __atomic_fetch_or(&pool->done_mask, (1u << (unsigned)idx), __ATOMIC_RELEASE);
+        }
     }
+    try_inpool_gopcln(pool, wa->st);
     return NULL;
 }
 
-static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape_cape_state *states, int overlap_dlopen) {
+static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape_cape_state *states, int overlap_dlopen, int want_gopcln, uint8_t *out_buf, size_t out_len) {
     int nworkers = (nframes < MAX_CAPE_WORKERS) ? nframes : MAX_CAPE_WORKERS;
-    struct cape_work_pool pool = { jobs, nframes, overlap_dlopen ? 1 : 0 };
+    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu > 0 && nworkers > (int)ncpu) nworkers = (int)ncpu;
+    if (nworkers < 1) nworkers = 1;
+    struct cape_work_pool pool;
+    memset(&pool, 0, sizeof(pool));
+    pool.jobs = jobs;
+    pool.nframes = nframes;
+    pool.next_idx = overlap_dlopen ? 1 : 0;
+    pool.out_buf = out_buf;
+    pool.out_len = out_len;
+    pool.want_gopcln = want_gopcln;
+    pool.all_mask = (nframes >= 32) ? 0xFFFFFFFFu : ((1u << (unsigned)nframes) - 1u);
+    pool.predl_done = overlap_dlopen ? 0 : 1;
     struct cape_worker_arg wargs[MAX_CAPE_WORKERS];
     for (int i = 0; i < nworkers; i++) {
         wargs[i].pool = &pool;
@@ -952,18 +1111,43 @@ static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape
     }
     if (has_pattr) pthread_attr_destroy(&pattr);
     if (overlap_dlopen) {
-        /* Main thread decodes Frame 0 first, immediately pre-loads Mach-O dylibs
-         * while workers decode Frames 1..N, then joins the pool for any leftover frames. */
+        /* Main thread decodes Frame 0 first, publishes __gopclntab frame mask so idle workers
+         * start gopcln decode while dlopen() & remaining frames run, then pre-loads dylibs! */
         jobs[0].cape_st = wargs[0].st;
         zstd_frame_worker(&jobs[0]);
-        if (jobs[0].ok && jobs[0].dst && jobs[0].dst_len >= sizeof(struct mach_header_64)) {
-            pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+        if (jobs[0].ok) {
+            __atomic_fetch_or(&pool.done_mask, 1u, __ATOMIC_RELEASE);
+            if (jobs[0].dst && jobs[0].dst_len >= sizeof(struct mach_header_64)) {
+                if (want_gopcln) {
+                    scan_macho_gopcln(jobs[0].dst, jobs[0].dst_len);
+                    if (g_gopcln_fileoff != (size_t)-1 && g_gopcln_filesz >= 128 &&
+                        g_gopcln_fileoff + g_gopcln_filesz <= out_len) {
+                        uint32_t gmask = 0;
+                        size_t gs = g_gopcln_fileoff;
+                        size_t ge = g_gopcln_fileoff + g_gopcln_filesz;
+                        for (int i = 0; i < nframes && i < 32; i++) {
+                            size_t fs = jobs[i].dst_off;
+                            size_t fe = fs + jobs[i].dst_len;
+                            if (!(fe <= gs || fs >= ge)) gmask |= (1u << (unsigned)i);
+                        }
+                        if (gmask != 0) {
+                            pool.gopcln_idx = g_gopcln_fileoff;
+                            pool.gopcln_mask = gmask;
+                            __atomic_store_n(&pool.gopcln_ready, 1, __ATOMIC_RELEASE);
+                        }
+                    }
+                }
+                pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+            }
         }
+        __atomic_store_n(&pool.predl_done, 1, __ATOMIC_RELEASE);
     }
     cape_pool_worker(&wargs[0]);
     for (int i = 1; i < nworkers; i++) {
         if (spawned[i]) pthread_join(threads[i], NULL);
     }
+    if (pool.pctab_done) g_gopcln_pctab_done = 1;
+    if (pool.meta_done) g_gopcln_meta_done = 1;
 }
 #endif
 
@@ -973,8 +1157,9 @@ static int decompress_zstd_buf(
     uint8_t *out, size_t out_len,
     const uint8_t *src, size_t src_len,
     const uint8_t *dict, size_t dict_len,
-    int bcj_kind, int exdiff
+    int bcj_kind, int exdiff, int want_gopcln
 ) {
+    (void)want_gopcln;
     struct zstd_frame_job jobs[MAX_ZSTD_THREADS];
     int nframes = 0;
     size_t sp = 0, dp = 0;
@@ -1021,8 +1206,13 @@ static int decompress_zstd_buf(
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
     size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
     if (data_off > src_len) return -1;
-    if (!g_cape_states) {
-        size_t need = (size_t)MAX_CAPE_WORKERS * sizeof(struct goape_cape_state);
+    int want_workers = ((int)nf < MAX_CAPE_WORKERS) ? (int)nf : MAX_CAPE_WORKERS;
+    long ncpu_s = sysconf(_SC_NPROCESSORS_ONLN);
+    if (ncpu_s > 0 && want_workers > (int)ncpu_s) want_workers = (int)ncpu_s;
+    if (want_workers < 1) want_workers = 1;
+    size_t need = (size_t)want_workers * sizeof(struct goape_cape_state);
+    if (!g_cape_states || g_cape_states_bytes < need) {
+        release_cape_states();
         void *m = mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (m == MAP_FAILED) return -1;
         g_cape_states = (struct goape_cape_state *)m;
@@ -1122,7 +1312,7 @@ static int decompress_zstd_buf(
             jobs[i].dst = (uint8_t *)exbuf + jobs[i].dst_off;
         }
 #ifdef GOAPE_USE_CAPE
-        run_cape_pool(jobs, nframes, cape_states, 0);
+        run_cape_pool(jobs, nframes, cape_states, 0, 0, out, out_len);
 #else
         pthread_t threads[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
@@ -1171,7 +1361,7 @@ static int decompress_zstd_buf(
             jobs[i].dst = out + jobs[i].dst_off;
         }
 #ifdef GOAPE_USE_CAPE
-        run_cape_pool(jobs, nframes, cape_states, (bcj_kind != GOAPE_BCJ_NONE && nframes >= 2 && jobs[0].dst_off == 0));
+        run_cape_pool(jobs, nframes, cape_states, (bcj_kind != GOAPE_BCJ_NONE && nframes >= 2 && jobs[0].dst_off == 0), want_gopcln, out, out_len);
         int all_ok = 1;
         for (int i = 0; i < nframes; i++) {
             if (!jobs[i].ok) all_ok = 0;
@@ -1264,7 +1454,7 @@ static uint8_t *decompress_zstd_rec(
             } else {
                 void *dm = mmap(NULL, (size_t)e->draw, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 if (dm == MAP_FAILED) return MAP_FAILED;
-                if (decompress_zstd_buf((uint8_t *)dm, (size_t)e->draw, fbytes + e->doff, (size_t)e->dlen, NULL, 0, GOAPE_BCJ_NONE, 0) != 0) {
+                if (decompress_zstd_buf((uint8_t *)dm, (size_t)e->draw, fbytes + e->doff, (size_t)e->dlen, NULL, 0, GOAPE_BCJ_NONE, 0, 0) != 0) {
                     munmap(dm, (size_t)e->draw);
                     return MAP_FAILED;
                 }
@@ -1296,27 +1486,82 @@ static uint8_t *decompress_zstd_rec(
         return MAP_FAILED;
     }
 
-    int rc = decompress_zstd_buf((uint8_t *)out, (size_t)e->raw, fbytes + e->off, (size_t)e->len, dict_ptr, dict_len, bcj, exdiff);
+    int want_gp = (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN) != 0);
+    int rc = decompress_zstd_buf((uint8_t *)out, (size_t)e->raw, fbytes + e->off, (size_t)e->len, dict_ptr, dict_len, bcj, exdiff, want_gp);
     if (dict_alloc) munmap(dict_alloc, dict_alloc_len);
     if (rc != 0) {
         munmap(out, alloc_sz);
         return MAP_FAILED;
     }
-    if (depth == 0) g_last_decomp_cap = alloc_sz;
+    if (depth == 0) {
+        if (want_gp && (!g_gopcln_pctab_done || !g_gopcln_meta_done)) {
+            size_t gidx = (size_t)-1;
+            if (g_gopcln_fileoff != (size_t)-1 && g_gopcln_fileoff + 128 <= (size_t)e->raw &&
+                goape_rd32_le((const uint8_t *)out + g_gopcln_fileoff) == 0xfffffff1u) {
+                gidx = g_gopcln_fileoff;
+            } else {
+                gidx = goape_gopcln_find_magic((const uint8_t *)out, (size_t)e->raw);
+            }
+            if (gidx != (size_t)-1) {
+                if (!g_gopcln_pctab_done) {
+                    size_t pc_start = 0;
+                    size_t pcl = goape_gopcln_pctab_range_at((const uint8_t *)out, (size_t)e->raw, gidx, &pc_start);
+                    uint8_t *sc = NULL;
+                    int sc_alloc = 0;
+#ifdef GOAPE_USE_CAPE
+                    if (pcl > 0 && g_cape_states && g_cape_states_bytes >= pcl) {
+                        sc = (uint8_t *)g_cape_states;
+                    }
+#endif
+                    if (pcl > 0 && !sc) {
+                        sc = (uint8_t *)malloc(pcl);
+                        sc_alloc = 1;
+                    }
+                    if (pcl > 0 && sc) {
+                        g_pctab_job.buf = (uint8_t *)out;
+                        g_pctab_job.len = (size_t)e->raw;
+                        g_pctab_job.gidx = gidx;
+                        g_pctab_job.scratch = sc;
+                        g_pctab_job.scratch_len = pcl;
+                        g_pctab_job.scratch_alloc = sc_alloc;
+                        pthread_attr_t pattr;
+                        int has_pattr = (pthread_attr_init(&pattr) == 0);
+                        if (has_pattr) {
+                            pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+                            pthread_attr_setstacksize(&pattr, 65536);
+                        }
+                        if (pthread_create(&g_pctab_thread, has_pattr ? &pattr : NULL, pctab_async_worker, &g_pctab_job) == 0) {
+                            g_pctab_active = 1;
+                            g_pctab_range_start = pc_start;
+                            g_pctab_range_end = pc_start + pcl;
+                        } else {
+                            goape_gopcln_decode_pctab_at((uint8_t *)out, (size_t)e->raw, gidx, sc, pcl);
+                            if (sc_alloc) free(sc);
+                        }
+                        if (has_pattr) pthread_attr_destroy(&pattr);
+                    }
+                }
+                if (!g_gopcln_meta_done) {
+                    goape_gopcln_decode_meta_at((uint8_t *)out, (size_t)e->raw, gidx);
+                }
+            }
+        }
+        g_last_decomp_cap = alloc_sz;
+    }
     return (uint8_t *)out;
 }
 
-static uint8_t *decompress_zstd_entry(int sfd, uint64_t file_size, const struct goape_entry *e, const char *hdr, size_t hdr_len, int bcj_kind) {
+static uint8_t *decompress_zstd_entry(int sfd, uint64_t file_size, const struct goape_entry *e, const char *hdr, size_t hdr_len, int bcj_kind, int allow_async_pctab) {
+    g_gopcln_fileoff = (size_t)-1;
+    g_gopcln_filesz = 0;
+    g_gopcln_pctab_done = 0;
+    g_gopcln_meta_done = 0;
     void *file_map = mmap(NULL, (size_t)file_size, PROT_READ, MAP_PRIVATE, sfd, 0);
     if (file_map == MAP_FAILED) return MAP_FAILED;
     uint8_t *out = decompress_zstd_rec((const uint8_t *)file_map, file_size, e, hdr, hdr_len, bcj_kind, 0);
-#ifdef GOAPE_USE_CAPE
-    if (g_cape_states) {
-        munmap(g_cape_states, g_cape_states_bytes);
-        g_cape_states = NULL;
-        g_cape_states_bytes = 0;
+    if (!allow_async_pctab || out == MAP_FAILED) {
+        join_pctab_async();
     }
-#endif
     munmap(file_map, (size_t)file_size);
     return out;
 }
@@ -1618,6 +1863,13 @@ static int exec_macho_in_memory(
             uintptr_t seg_addr = base_addr + (uintptr_t)vm_off;
             size_t map_sz = align_up(segs[i].vmsize, pagesz);
             if (segs[i].filesize > 0 && vm_off != segs[i].fileoff) {
+                if (g_pctab_active &&
+                    !(segs[i].fileoff + segs[i].filesize <= g_pctab_range_start ||
+                      segs[i].fileoff >= g_pctab_range_end) &&
+                    !(vm_off + segs[i].filesize <= g_pctab_range_start ||
+                      vm_off >= g_pctab_range_end)) {
+                    join_pctab_async();
+                }
                 memmove((void *)seg_addr, (const void *)(base_addr + (uintptr_t)segs[i].fileoff), (size_t)segs[i].filesize);
             }
             if (map_sz > segs[i].filesize) {
@@ -1625,6 +1877,9 @@ static int exec_macho_in_memory(
                 size_t zend = (size_t)vm_off + map_sz;
                 if (zend > src->len) zend = (size_t)src->len;
                 if (zend > zstart) {
+                    if (g_pctab_active && !(zend <= g_pctab_range_start || zstart >= g_pctab_range_end)) {
+                        join_pctab_async();
+                    }
                     memset((void *)(base_addr + zstart), 0, zend - zstart);
                 }
             }
@@ -1638,6 +1893,7 @@ static int exec_macho_in_memory(
         mem_to_unmap = NULL;
         mem_to_unmap_len = 0;
     } else {
+        join_pctab_async();
         base = mmap(NULL, span, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (base == MAP_FAILED) goto fail_cmds;
         base_addr = (uintptr_t)base;
@@ -1817,6 +2073,13 @@ static int exec_macho_in_memory(
 
     for (int i = 0; i < nsegs; i++) {
         if (segs[i].is_pagezero || segs[i].mapped_size == 0) continue;
+        if (g_pctab_active) {
+            uint64_t seg_off = segs[i].vmaddr - min_vm;
+            if (!(seg_off + segs[i].mapped_size <= g_pctab_range_start ||
+                  seg_off >= g_pctab_range_end)) {
+                join_pctab_async();
+            }
+        }
         int prot = 0;
         if (segs[i].initprot & VM_PROT_READ)    prot |= PROT_READ;
         if (segs[i].initprot & VM_PROT_WRITE)   prot |= PROT_WRITE;
@@ -1866,6 +2129,7 @@ static int exec_macho_in_memory(
     uintptr_t text_base = segs[text_seg_idx].mapped_addr;
 
     free(cmds);
+    join_pctab_async();
     if (mem_to_unmap) munmap(mem_to_unmap, mem_to_unmap_len);
     if (sfd_to_close >= 0) close(sfd_to_close);
 
@@ -1884,9 +2148,11 @@ static int exec_macho_in_memory(
     _exit(126);
 
 fail_unmap:
+    join_pctab_async();
     munmap(base, span);
     if (in_place) _exit(125);
 fail_cmds:
+    join_pctab_async();
     free(cmds);
     return -1;
 }
@@ -1953,7 +2219,7 @@ int main(int argc, char **argv) {
         }
         uint8_t *decomp = NULL;
         if (e.comp == GOAPE_ACTIVE_COMP) {
-            decomp = decompress_zstd_entry(sfd, (uint64_t)st.st_size, &e, hdr, (size_t)n, bcj_kind);
+            decomp = decompress_zstd_entry(sfd, (uint64_t)st.st_size, &e, hdr, (size_t)n, bcj_kind, 0);
             if (decomp == MAP_FAILED) {
                 close(sfd);
                 return 125;
@@ -2035,11 +2301,12 @@ int main(int argc, char **argv) {
         struct payload_src src = { sfd, e.off, NULL, e.len };
         exec_macho_in_memory(&src, sfd, NULL, 0, self_path, child_argc, child_argv);
     } else if (e.comp == GOAPE_ACTIVE_COMP && has_stat) {
-        decomp = decompress_zstd_entry(sfd, file_size, &e, hdr, (size_t)n, bcj_kind);
+        decomp = decompress_zstd_entry(sfd, file_size, &e, hdr, (size_t)n, bcj_kind, 1);
         if (decomp != MAP_FAILED) {
             size_t dcap = g_last_decomp_cap ? g_last_decomp_cap : (size_t)e.raw;
             struct payload_src src = { -1, 0, decomp, e.raw };
             exec_macho_in_memory(&src, sfd, decomp, dcap, self_path, child_argc, child_argv);
+            join_pctab_async();
         } else {
             decomp = NULL;
         }

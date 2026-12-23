@@ -7,7 +7,10 @@
 
 package ape
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"strings"
+)
 
 const (
 	// FilterBCJARM64 identifies the bijective ARM64 BL/ADRP branch-call-jump pre-filter.
@@ -28,13 +31,24 @@ func zstdParallelChunkSize(n int) int {
 	return ((n+parallelFrames-1)/parallelFrames + 4095) &^ 4095
 }
 
-// parallelChunkSize returns the 4 KiB-aligned chunk stride for multi-frame parallel
-// Zstd, LZMA, and CAPE decompression.
 func parallelChunkSize(n int, comp Compression) int {
-	if comp == CompressionCape {
-		return capeFrameStride(n)
-	}
 	return zstdParallelChunkSize(n)
+}
+
+func parallelChunkRanges(n int, comp Compression) [][2]int {
+	if comp == CompressionCape {
+		return capeFrameRanges(n)
+	}
+	chunk := zstdParallelChunkSize(n)
+	var out [][2]int
+	for off := 0; off < n; off += chunk {
+		end := off + chunk
+		if end > n {
+			end = n
+		}
+		out = append(out, [2]int{off, end})
+	}
+	return out
 }
 
 func x86TestMSByte(b byte) bool {
@@ -196,14 +210,9 @@ func bcjX86EncodeChunkedFor(src []byte, comp Compression) []byte {
 	if len(out) == 0 {
 		return out
 	}
-	chunk := parallelChunkSize(len(out), comp)
-	for off := 0; off < len(out); off += chunk {
-		end := off + chunk
-		if end > len(out) {
-			end = len(out)
-		}
-		bcjX86TransformAt(out[off:end], off, true)
-		bcjX86RIPTransformAt(out[off:end], off, true)
+	for _, r := range parallelChunkRanges(len(out), comp) {
+		bcjX86TransformAt(out[r[0]:r[1]], r[0], true)
+		bcjX86RIPTransformAt(out[r[0]:r[1]], r[0], true)
 	}
 	return out
 }
@@ -213,14 +222,9 @@ func bcjX86DecodeChunkedFor(buf []byte, comp Compression) {
 	if len(buf) == 0 {
 		return
 	}
-	chunk := parallelChunkSize(len(buf), comp)
-	for off := 0; off < len(buf); off += chunk {
-		end := off + chunk
-		if end > len(buf) {
-			end = len(buf)
-		}
-		bcjX86RIPTransformAt(buf[off:end], off, false)
-		bcjX86TransformAt(buf[off:end], off, false)
+	for _, r := range parallelChunkRanges(len(buf), comp) {
+		bcjX86RIPTransformAt(buf[r[0]:r[1]], r[0], false)
+		bcjX86TransformAt(buf[r[0]:r[1]], r[0], false)
 	}
 }
 
@@ -235,11 +239,11 @@ func bcjX86DecodeChunked(buf []byte) {
 }
 
 func filterHasBCJ(f string) bool {
-	return f == FilterBCJARM64 || f == FilterEXDiffBCJARM64 || f == FilterBCJX86 || f == FilterEXDiffBCJX86
+	return strings.Contains(f, FilterBCJARM64) || strings.Contains(f, FilterBCJX86)
 }
 
 func filterHasEXDiff(f string) bool {
-	return f == FilterEXDiff || f == FilterEXDiffBCJARM64 || f == FilterEXDiffBCJX86
+	return strings.Contains(f, FilterEXDiff)
 }
 
 // bcjARM64Encode applies a 100% bijective in-place ARM64 BL + ADRP relative-to-absolute

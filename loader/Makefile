@@ -156,16 +156,20 @@ cape: ../ape/loaders/darwin_universal_cape.bin.gz \
       ../ape/loaders/freebsd_arm64_cape.bin.gz \
       ../ape/loaders/windows_amd64_cape.bin.gz
 
-CAPE_DARWIN_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
+CAPE_DARWIN_ARM64_CFLAGS = -O2 -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
+	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector -fomit-frame-pointer \
+	-Wall -Wextra -Wl,-dead_strip,-S,-x
+
+CAPE_DARWIN_AMD64_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector -fomit-frame-pointer \
 	-Wall -Wextra -Wl,-dead_strip,-S,-x
 
 ../ape/loaders/darwin_universal_cape.bin.gz: loader_darwin.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang -arch arm64 $(CAPE_DARWIN_CFLAGS) -o ../ape/loaders/.darwin_arm64_cape.bin loader_darwin.c
+	clang -arch arm64 $(CAPE_DARWIN_ARM64_CFLAGS) -o ../ape/loaders/.darwin_arm64_cape.bin loader_darwin.c
 	strip -x ../ape/loaders/.darwin_arm64_cape.bin
 	codesign -s - --force ../ape/loaders/.darwin_arm64_cape.bin
-	clang -arch x86_64 $(CAPE_DARWIN_CFLAGS) -o ../ape/loaders/.darwin_amd64_cape.bin loader_darwin.c
+	clang -arch x86_64 $(CAPE_DARWIN_AMD64_CFLAGS) -o ../ape/loaders/.darwin_amd64_cape.bin loader_darwin.c
 	strip -x ../ape/loaders/.darwin_amd64_cape.bin
 	codesign -s - --force ../ape/loaders/.darwin_amd64_cape.bin
 	lipo -create ../ape/loaders/.darwin_arm64_cape.bin ../ape/loaders/.darwin_amd64_cape.bin -output ../ape/loaders/.darwin_universal_cape.bin
@@ -180,7 +184,7 @@ CAPE_DARWIN_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 
 ../ape/loaders/linux_arm64_cape.bin.gz: loader_linux.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=aarch64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(FREESTANDING_ARM64_CFLAGS) -o ../ape/loaders/.linux_arm64_cape.bin loader_linux.c
+	clang --target=aarch64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(LZMA_FREESTANDING_ARM64_CFLAGS) -o ../ape/loaders/.linux_arm64_cape.bin loader_linux.c
 	gzip -9 -n -c ../ape/loaders/.linux_arm64_cape.bin > $@
 	rm -f ../ape/loaders/.linux_arm64_cape.bin
 

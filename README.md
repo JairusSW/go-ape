@@ -111,7 +111,7 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding ~8.9 KiB LZMA (or ~37 KiB Zstd) PE64 loader decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
 2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)**: Enabled with `--bios` or `--os ...,bios`.
-3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-2c` (default CAPE / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
+3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-3e` (default CAPE / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
    - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) with zero payload disk writes.
    - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
    - **OpenBSD, NetBSD, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64`, `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
@@ -121,7 +121,7 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 ## Performance
 
-Up and to the right is better. `--compress cape` matches or beats `zstd` startup speed while delivering `lzma`-class file sizes (often smaller than a single native binary) and starting ~2.6–2.8× faster than `lzma`.
+Up and to the right is better. CAPE is a custom-built compression algorithm made and tuned specifically for [αcτµαlly pδrταblε εxεcµταblεs](https://jart.dev/ape.html), thus the name: Compress-APEs! I'd reccomend you use it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/startup-dark.svg">
@@ -137,18 +137,18 @@ Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm
 
 | Bucket | Mode | Avg Startup | Avg Size |
 | --- | --- | ---: | ---: |
-| **0–5 MiB** | `native` (`darwin/arm64`) | `3.59 ms` | `2.56 MiB` (`2,681,928 B`) |
-| **0–5 MiB** | `none` / uncompressed (5 targets) | `7.06 ms` | `13.27 MiB` (`13,913,831 B`) |
-| **0–5 MiB** | `gzip` (5 targets) | `7.05 ms` | `7.40 MiB` (`7,764,085 B`) |
-| **0–5 MiB** | `zstd` (5 targets) | `7.55 ms` | `3.29 MiB` (`3,448,195 B`) |
-| **0–5 MiB** | `cape` (5 targets, default) | `7.89 ms` | `2.61 MiB` (`2,735,149 B`) |
-| **0–5 MiB** | `lzma` (5 targets) | `19.21 ms` | `2.57 MiB` (`2,698,426 B`) |
-| **5–10 MiB** | `native` (`darwin/arm64`) | `5.25 ms` | `6.00 MiB` (`6,287,194 B`) |
-| **5–10 MiB** | `none` / uncompressed (5 targets) | `8.74 ms` | `31.20 MiB` (`32,713,142 B`) |
-| **5–10 MiB** | `gzip` (5 targets) | `9.94 ms` | `16.89 MiB` (`17,714,660 B`) |
-| **5–10 MiB** | `cape` (5 targets, default) | `10.14 ms` | `5.37 MiB` (`5,625,958 B`) |
-| **5–10 MiB** | `zstd` (5 targets) | `10.62 ms` | `6.61 MiB` (`6,932,332 B`) |
-| **5–10 MiB** | `lzma` (5 targets) | `31.65 ms` | `5.20 MiB` (`5,452,911 B`) |
+| **0–5 MiB** | `native` (`darwin/arm64`) | `3.15 ms` | `2.56 MiB` (`2,681,928 B`) |
+| **0–5 MiB** | `none` / uncompressed (5 targets) | `6.29 ms` | `13.34 MiB` (`13,989,700 B`) |
+| **0–5 MiB** | `zstd` (5 targets) | `6.69 ms` | `3.29 MiB` (`3,448,195 B`) |
+| **0–5 MiB** | `cape` (5 targets, default) | `7.55 ms` | `2.57 MiB` (`2,690,464 B`) |
+| **0–5 MiB** | `gzip` (5 targets) | `7.66 ms` | `7.40 MiB` (`7,764,085 B`) |
+| **0–5 MiB** | `lzma` (5 targets) | `19.18 ms` | `2.57 MiB` (`2,698,426 B`) |
+| **5–10 MiB** | `native` (`darwin/arm64`) | `5.41 ms` | `6.00 MiB` (`6,287,194 B`) |
+| **5–10 MiB** | `none` / uncompressed (5 targets) | `9.37 ms` | `31.14 MiB` (`32,653,759 B`) |
+| **5–10 MiB** | `cape` (5 targets, default) | `10.98 ms` | `5.20 MiB` (`5,449,731 B`) |
+| **5–10 MiB** | `zstd` (5 targets) | `11.42 ms` | `6.61 MiB` (`6,932,332 B`) |
+| **5–10 MiB** | `gzip` (5 targets) | `11.53 ms` | `16.89 MiB` (`17,714,660 B`) |
+| **5–10 MiB** | `lzma` (5 targets) | `32.23 ms` | `5.20 MiB` (`5,452,911 B`) |
 
 #### Standalone native binary sizes vs. single 5-platform `lzma` APE
 

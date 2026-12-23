@@ -500,6 +500,16 @@ static uint8_t *decompress_zstd_rec_fb(
         sys2(SYS_munmap, out, (long)e->raw);
         return 0;
     }
+    if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
+        size_t gidx = goape_gopcln_find_magic((const uint8_t *)(uintptr_t)out, (size_t)e->raw);
+        if (gidx != (size_t)-1) {
+            size_t pcl = goape_gopcln_pctab_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+            long sc = pcl ? sys6(SYS_mmap, 0, (long)pcl, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) : -1;
+            goape_gopcln_decode_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx,
+                                   mmap_ok(sc) ? (uint8_t *)(uintptr_t)sc : 0, mmap_ok(sc) ? pcl : 0);
+            if (mmap_ok(sc)) sys2(SYS_munmap, sc, (long)pcl);
+        }
+    }
     return (uint8_t *)(uintptr_t)out;
 }
 

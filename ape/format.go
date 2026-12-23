@@ -567,25 +567,37 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 		}
 	}
 
-	// Pre-apply bijective BCJ filters before dictionary selection:
+	// Pre-apply bijective executable transforms before dictionary selection:
+	// - CAPE: Go 1.20+ gopclntab delta + pctab de-interleaving (GO_PCLN)
 	// - arm64: BL/ADRP relative-to-absolute transform
 	// - amd64 (when not diffing against a raw uncompressed PE): chunked E8/E9 + RIP-relative x86-64 BCJ
 	transformed := make([][]byte, len(prepared))
 	for i := range prepared {
 		if isNativeComp(prepared[i].compression) && len(prepared[i].rawData) >= 4096 {
+			cur := prepared[i].rawData
+			hasPcln := false
+			if prepared[i].compression == CompressionCape {
+				if enc, ok := goPclnEncode(cur); ok {
+					cur = enc
+					hasPcln = true
+				}
+			}
 			switch prepared[i].arch {
 			case "arm64":
-				transformed[i] = bcjARM64Encode(prepared[i].rawData)
+				transformed[i] = bcjARM64Encode(cur)
 				prepared[i].filter = FilterBCJARM64
 			case "amd64":
 				if len(peDict) == 0 || winArch != "amd64" {
-					transformed[i] = bcjX86EncodeChunkedFor(prepared[i].rawData, prepared[i].compression)
+					transformed[i] = bcjX86EncodeChunkedFor(cur, prepared[i].compression)
 					prepared[i].filter = FilterBCJX86
 				} else {
-					transformed[i] = prepared[i].rawData
+					transformed[i] = cur
 				}
 			default:
-				transformed[i] = prepared[i].rawData
+				transformed[i] = cur
+			}
+			if hasPcln {
+				prepared[i].filter = filterAddGoPcln(prepared[i].filter)
 			}
 		} else {
 			transformed[i] = prepared[i].rawData
@@ -797,13 +809,17 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 						p.dictCompressed = true
 					}
 					if usedEXDiff {
-						switch p.filter {
-						case FilterBCJARM64:
+						hasPcln := filterHasGoPcln(p.filter)
+						switch {
+						case strings.Contains(p.filter, FilterBCJARM64):
 							p.filter = FilterEXDiffBCJARM64
-						case FilterBCJX86:
+						case strings.Contains(p.filter, FilterBCJX86):
 							p.filter = FilterEXDiffBCJX86
 						default:
 							p.filter = FilterEXDiff
+						}
+						if hasPcln {
+							p.filter = filterAddGoPcln(p.filter)
 						}
 					}
 				}
@@ -1072,11 +1088,13 @@ func decompressEntryRec(apeData []byte, entry ManifestEntry, allEntries []Manife
 			return nil, err
 		}
 		if applyBCJ {
-			switch entry.Filter {
-			case FilterBCJARM64, FilterEXDiffBCJARM64:
+			if strings.Contains(entry.Filter, FilterBCJARM64) {
 				bcjARM64Decode(out)
-			case FilterBCJX86, FilterEXDiffBCJX86:
+			} else if strings.Contains(entry.Filter, FilterBCJX86) {
 				bcjX86DecodeChunkedFor(out, entry.Compression)
+			}
+			if filterHasGoPcln(entry.Filter) {
+				goPclnDecode(out)
 			}
 		}
 		return out, nil

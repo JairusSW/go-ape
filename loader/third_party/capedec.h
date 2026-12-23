@@ -24,16 +24,24 @@ typedef uint64_t __attribute__((aligned(1))) goape_cape_u64_ua;
 typedef uint32_t __attribute__((aligned(1))) goape_cape_u32_ua;
 typedef uint16_t __attribute__((aligned(1))) goape_cape_u16_ua;
 
+#ifndef GOAPE_NO_SIMD
 #if !defined(GOAPE_SIMD_SSE2) && !defined(GOAPE_SIMD_NEON)
 #if (defined(__x86_64__) || defined(_M_X64)) && defined(__SSE2__)
 #include <emmintrin.h>
 #define GOAPE_SIMD_SSE2 1
-typedef __m128i goape_v128;
-static inline goape_v128 goape_vload(const void *p) { return _mm_loadu_si128((const __m128i *)p); }
-static inline void goape_vstore(void *p, goape_v128 v) { _mm_storeu_si128((__m128i *)p, v); }
 #elif (defined(__aarch64__) || defined(__arm64__)) && defined(__ARM_NEON)
 #include <arm_neon.h>
 #define GOAPE_SIMD_NEON 1
+#endif
+#endif
+#endif
+
+#if !defined(GOAPE_FREESTANDING_MEM)
+#if defined(GOAPE_SIMD_SSE2)
+typedef __m128i goape_v128;
+static inline goape_v128 goape_vload(const void *p) { return _mm_loadu_si128((const __m128i *)p); }
+static inline void goape_vstore(void *p, goape_v128 v) { _mm_storeu_si128((__m128i *)p, v); }
+#elif defined(GOAPE_SIMD_NEON)
 typedef uint8x16_t goape_v128;
 static inline goape_v128 goape_vload(const void *p) { return vld1q_u8((const uint8_t *)p); }
 static inline void goape_vstore(void *p, goape_v128 v) { vst1q_u8((uint8_t *)p, v); }
@@ -63,7 +71,7 @@ struct goape_cape_htab8 {
 struct goape_cape_state {
     struct goape_cape_htab11 litT[4];
     struct goape_cape_htab11 offT[4];
-    struct goape_cape_htab11 tokT;
+    struct goape_cape_htab11 tokT[4];
     struct goape_cape_htab11 extT;
     struct goape_cape_htab8  alT;
     /* Contiguous scratch buffer: litBuf + tokBuf + offBuf + alBuf + extBuf packed back-to-back
@@ -109,8 +117,17 @@ static inline int goape_cape_read_varint(const uint8_t **pp, const uint8_t *end,
 }
 
 static inline uint16_t goape_cape_rev_bits(uint16_t v, unsigned n) {
-#if defined(__clang__) && __has_builtin(__builtin_bitreverse16)
+#if defined(__clang__)
+#if __has_builtin(__builtin_bitreverse16)
     return (uint16_t)(__builtin_bitreverse16(v) >> (16u - n));
+#else
+    uint16_t r = 0;
+    for (unsigned i = 0; i < n; i++) {
+        r = (uint16_t)((r << 1) | (v & 1u));
+        v >>= 1;
+    }
+    return r;
+#endif
 #else
     uint16_t r = 0;
     for (unsigned i = 0; i < n; i++) {
@@ -285,7 +302,8 @@ static __attribute__((noinline)) int goape_cape_dec_huff4_lanes(
         uint64_t b0 = goape_cape_rd64(p0), b1 = goape_cape_rd64(p1), b2 = goape_cape_rd64(p2), b3 = goape_cape_rd64(p3);
         unsigned nb0 = 0, nb1 = 0, nb2 = 0, nb3 = 0;
         size_t i = 0;
-        for (; i + 4 <= minLen; i += 4) {
+        /* 5 symbols per lane = 20 symbols per refill (5 * 11 = 55 <= 57 valid bits!) */
+        for (; i + 5 <= minLen; i += 5) {
             uint16_t v; unsigned c;
             uint32_t w0, w1, w2, w3;
             v = l0[b0 & 2047u]; w0  = (uint32_t)(uint8_t)v;        c = v >> 8; b0 >>= c; nb0 += c;
@@ -312,6 +330,11 @@ static __attribute__((noinline)) int goape_cape_dec_huff4_lanes(
             *(goape_cape_u32_ua *)(d1 + i) = w1;
             *(goape_cape_u32_ua *)(d2 + i) = w2;
             *(goape_cape_u32_ua *)(d3 + i) = w3;
+
+            v = l0[b0 & 2047u]; d0[i + 4] = (uint8_t)v;            c = v >> 8; b0 >>= c; nb0 += c;
+            v = l1[b1 & 2047u]; d1[i + 4] = (uint8_t)v;            c = v >> 8; b1 >>= c; nb1 += c;
+            v = l2[b2 & 2047u]; d2[i + 4] = (uint8_t)v;            c = v >> 8; b2 >>= c; nb2 += c;
+            v = l3[b3 & 2047u]; d3[i + 4] = (uint8_t)v;            c = v >> 8; b3 >>= c; nb3 += c;
 
             p0 += nb0 >> 3; nb0 &= 7u;
             p1 += nb1 >> 3; nb1 &= 7u;
@@ -621,7 +644,7 @@ static int goape_cape_decode_frame(
     const uint8_t *p = src;
     const uint8_t *end = src + src_len - GOAPE_CAPE_FRAME_PAD;
     size_t out_pos = 0;
-    uint32_t rep[3] = { 1, 4, 8 };
+    uint32_t rep[4] = { 1, 4, 8, 16 };
     int has_prev = 0;
 
     while (out_pos < dst_len) {
@@ -642,7 +665,7 @@ static int goape_cape_decode_frame(
             out_pos += (size_t)blen;
             continue;
         }
-        if (btype != 2 || blen > GOAPE_CAPE_MAX_BLK) return -1;
+        if ((btype != 2 && btype != 3) || blen > GOAPE_CAPE_MAX_BLK) return -1;
 
         uint64_t nSeqs = 0, nLits = 0, nOffs = 0, nAl = 0, nExt = 0;
         if (goape_cape_read_varint(&p, end, &nSeqs) != 0 || nSeqs > GOAPE_CAPE_MAX_BLK) return -1;
@@ -740,14 +763,40 @@ static int goape_cape_decode_frame(
                                      st->litT[1].lut, 2047u, litBuf + nLit0, (size_t)nLits - nLit0) != 0) return -1;
         }
 
-        {
+        size_t tokLaneOff[4] = {0, 0, 0, 0}, tokLaneLen[4] = {0, 0, 0, 0};
+        if (btype == 2) {
             const uint8_t *tp = pTok, *tEnd = pTok + sTok;
             if (!reuseTok) {
                 if (goape_cape_read_huff(&tp, tEnd, 256, GOAPE_CAPE_MAX_BITS,
-                                         &st->tokT.single, &st->tokT.sym, st->tokT.lut) != 0) return -1;
+                                         &st->tokT[0].single, &st->tokT[0].sym, st->tokT[0].lut) != 0) return -1;
             }
-            if (goape_cape_dec_huff4(tp, (size_t)(tEnd - tp), st->tokT.single, st->tokT.sym,
-                                     st->tokT.lut, 2047u, tokBuf, (size_t)nSeqs) != 0) return -1;
+            if (goape_cape_dec_huff4(tp, (size_t)(tEnd - tp), st->tokT[0].single, st->tokT[0].sym,
+                                     st->tokT[0].lut, 2047u, tokBuf, (size_t)nSeqs) != 0) return -1;
+        } else {
+            const uint8_t *tp = pTok, *tEnd = pTok + sTok;
+            size_t tCur = 0;
+            for (int l = 0; l < 4; l++) {
+                uint64_t cnt = 0;
+                if (goape_cape_read_varint(&tp, tEnd, &cnt) != 0 || cnt > (size_t)nSeqs - tCur) return -1;
+                tokLaneOff[l] = tCur; tokLaneLen[l] = (size_t)cnt; tCur += (size_t)cnt;
+            }
+            if (tCur != (size_t)nSeqs) return -1;
+            if (!reuseTok) {
+                for (int l = 0; l < 4; l++) {
+                    if (goape_cape_read_huff(&tp, tEnd, 256, GOAPE_CAPE_MAX_BITS,
+                                             &st->tokT[l].single, &st->tokT[l].sym, st->tokT[l].lut) != 0) return -1;
+                }
+            }
+            if (tp + 8 > tEnd) return -1;
+            size_t tl[4];
+            size_t tot = 0;
+            for (int l = 0; l < 4; l++) {
+                tl[l] = goape_cape_rd16(tp + l * 2);
+                tot += tl[l];
+            }
+            tp += 8;
+            if (tot > (size_t)(tEnd - tp)) return -1;
+            if (goape_cape_dec_huff4_lanes(tp, tl, st->tokT, tokBuf, tokLaneOff, tokLaneLen) != 0) return -1;
         }
         {
             const uint8_t *op = pOff, *oEnd = pOff + sOff;
@@ -802,7 +851,15 @@ static int goape_cape_decode_frame(
         size_t litP = 0, lit0P = 0, alP = 0;
         uint64_t ob = goape_cape_rd64(pBits);
         unsigned onb = 0;
-        uint32_t r0 = rep[0], r1 = rep[1], r2 = rep[2];
+        uint32_t r0 = rep[0], r1 = rep[1], r2 = rep[2], r3 = rep[3];
+        const uint8_t *tokLanePs[4] = {
+            tokBuf + tokLaneOff[0], tokBuf + tokLaneOff[1],
+            tokBuf + tokLaneOff[2], tokBuf + tokLaneOff[3]
+        };
+        const uint8_t *tokLaneEs[4] = {
+            tokLanePs[0] + tokLaneLen[0], tokLanePs[1] + tokLaneLen[1],
+            tokLanePs[2] + tokLaneLen[2], tokLanePs[3] + tokLaneLen[3]
+        };
         const uint8_t *offP0 = offBuf + offCtxOff[0], *offE0 = offP0 + offCtxLen[0];
         const uint8_t *offP1 = offBuf + offCtxOff[1], *offE1 = offP1 + offCtxLen[1];
         const uint8_t *offP2 = offBuf + offCtxOff[2], *offE2 = offP2 + offCtxLen[2];
@@ -821,7 +878,14 @@ static int goape_cape_decode_frame(
         };
 
         for (size_t si = 0; si < (size_t)nSeqs; si++) {
-            uint8_t tok = tokBuf[si];
+            uint8_t tok;
+            if (btype == 3) {
+                unsigned tl = (unsigned)(out_pos & 3u);
+                if (__builtin_expect(tokLanePs[tl] >= tokLaneEs[tl], 0)) return -1;
+                tok = *tokLanePs[tl]++;
+            } else {
+                tok = tokBuf[si];
+            }
             size_t ll = tok >> 5;
             if (__builtin_expect(ll == 7, 0)) {
                 uint64_t ex = 0;
@@ -938,18 +1002,23 @@ static int goape_cape_decode_frame(
                 if (__builtin_expect(op_cur >= offEs[oc], 0)) return -1;
                 uint8_t slot = *op_cur++;
                 offPs[oc] = op_cur;
-                uint32_t is_big = (slot >= 16);
-                uint32_t al = is_big ? (uint32_t)alBuf[alP] : 0u;
-                alP += is_big;
-                if (__builtin_expect(alP > (size_t)nAl, 0)) return -1;
-                unsigned eb = goape_cape_slot_eb[slot];
-                uint32_t mid = (uint32_t)(ob & (((uint64_t)1u << eb) - 1u));
-                ob >>= eb; onb += eb;
-                pBits += onb >> 3; onb &= 7u;
-                if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
-                ob = goape_cape_rd64(pBits) >> onb;
-                off = goape_cape_slot_base[slot] + (mid << 4) + al;
-                r2 = r1; r1 = r0; r0 = off;
+                if (__builtin_expect(slot == 63, 0)) {
+                    off = r3;
+                    r3 = r2; r2 = r1; r1 = r0; r0 = off;
+                } else {
+                    uint32_t is_big = (slot >= 16);
+                    uint32_t al = is_big ? (uint32_t)alBuf[alP] : 0u;
+                    alP += is_big;
+                    if (__builtin_expect(alP > (size_t)nAl, 0)) return -1;
+                    unsigned eb = goape_cape_slot_eb[slot];
+                    uint32_t mid = (uint32_t)(ob & (((uint64_t)1u << eb) - 1u));
+                    ob >>= eb; onb += eb;
+                    pBits += onb >> 3; onb &= 7u;
+                    if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
+                    ob = goape_cape_rd64(pBits) >> onb;
+                    off = goape_cape_slot_base[slot] + (mid << 4) + al;
+                    r3 = r2; r2 = r1; r1 = r0; r0 = off;
+                }
             } else {
                 uint32_t old0 = r0, old1 = r1, old2 = r2;
                 off = (mode == 0) ? old0 : ((mode == 1) ? old1 : old2);
@@ -994,14 +1063,42 @@ static int goape_cape_decode_frame(
                     for (size_t k = 0; k < ml; k++) dp[k] = mp[k];
                 }
             } else {
-                for (size_t k = 0; k < ml; k++) {
-                    size_t cp = out_pos + k;
-                    dst[cp] = (cp >= off) ? dst[cp - off] : dict[dict_len + cp - off];
+                size_t from_dict = (size_t)off - out_pos;
+                size_t d_off = dict_len - from_dict;
+                uint8_t *dp = dst + out_pos;
+                const uint8_t *mp = dict + d_off;
+                if (__builtin_expect(ml <= from_dict, 1)) {
+                    if (__builtin_expect(ml <= 16 && out_pos + 16 <= dst_len && d_off + 16 <= dict_len, 1)) {
+#if defined(GOAPE_SIMD_NEON) || defined(GOAPE_SIMD_SSE2)
+                        goape_vstore(dp, goape_vload(mp));
+#else
+                        *(goape_cape_u64_ua *)dp = *(const goape_cape_u64_ua *)mp;
+                        *(goape_cape_u64_ua *)(dp + 8) = *(const goape_cape_u64_ua *)(mp + 8);
+#endif
+                    } else {
+                        size_t k = 0;
+#if defined(GOAPE_SIMD_NEON) || defined(GOAPE_SIMD_SSE2)
+                        for (; k + 16 <= ml; k += 16) goape_vstore(dp + k, goape_vload(mp + k));
+#else
+                        for (; k + 16 <= ml; k += 16) {
+                            *(goape_cape_u64_ua *)(dp + k) = *(const goape_cape_u64_ua *)(mp + k);
+                            *(goape_cape_u64_ua *)(dp + k + 8) = *(const goape_cape_u64_ua *)(mp + k + 8);
+                        }
+#endif
+                        for (; k + 8 <= ml; k += 8) *(goape_cape_u64_ua *)(dp + k) = *(const goape_cape_u64_ua *)(mp + k);
+                        for (; k < ml; k++) dp[k] = mp[k];
+                    }
+                } else {
+                    goape_cape_copy_raw(dp, mp, from_dict);
+                    for (size_t k = from_dict; k < ml; k++) {
+                        size_t cp = out_pos + k;
+                        dst[cp] = dst[cp - off];
+                    }
                 }
             }
             out_pos += ml;
         }
-        rep[0] = r0; rep[1] = r1; rep[2] = r2;
+        rep[0] = r0; rep[1] = r1; rep[2] = r2; rep[3] = r3;
         if (litMode >= 3 && litMode <= 5) {
             for (int l = 0; l < 4; l++) laneIdx[l] = (size_t)(lanePs[l] - (litBuf + laneOff[l]));
         }

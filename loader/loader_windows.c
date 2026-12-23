@@ -645,6 +645,15 @@ static uint8_t *decompress_zstd_win_rec(
         api->VirtualFree(out, 0, MEM_RELEASE);
         return NULL;
     }
+    if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
+        size_t gidx = goape_gopcln_find_magic(out, (size_t)e->raw);
+        if (gidx != (size_t)-1) {
+            size_t pcl = goape_gopcln_pctab_len_at(out, (size_t)e->raw, gidx);
+            uint8_t *sc = pcl ? (uint8_t *)api->VirtualAlloc(NULL, pcl, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
+            goape_gopcln_decode_at(out, (size_t)e->raw, gidx, sc, sc ? pcl : 0);
+            if (sc) api->VirtualFree(sc, 0, MEM_RELEASE);
+        }
+    }
     return out;
 }
 

@@ -31,10 +31,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifndef GOAPE_NO_SIMD
 #if (defined(__aarch64__) || defined(__arm64__)) && defined(__ARM_NEON)
 #include <arm_neon.h>
+#define GOAPE_SIMD_NEON 1
 #elif (defined(__x86_64__) || defined(_M_X64)) && defined(__SSE2__)
 #include <emmintrin.h>
+#define GOAPE_SIMD_SSE2 1
+#endif
 #endif
 
 #define GOAPE_COMP_NONE 0
@@ -57,6 +61,7 @@
 #define GOAPE_FILTER_BCJ_ARM64  2
 #define GOAPE_FILTER_BCJ_X86    2
 #define GOAPE_FILTER_EXDIFF     4
+#define GOAPE_FILTER_GOPCLN     8
 
 #define GOAPE_GXDF_MAGIC        0x46445847u
 #define GOAPE_GXDF_HDR_SIZE     24
@@ -151,8 +156,9 @@ static inline int goape_parse_entry_key(const char *hdr, size_t n, const char *k
     if (goape_parse_hex_fixed(p + 25, 8, &e->doff) != 0) return -1;
     if (goape_parse_hex_fixed(p + 33, 8, &e->dlen) != 0) return -1;
     if (goape_parse_hex_fixed(p + 41, 8, &e->draw) != 0) return -1;
-    if (p[49] < '0' || p[49] > '9') return -1;
-    e->dflags = p[49] - '0';
+    uint64_t df_val = 0;
+    if (goape_parse_hex_fixed(p + 49, 1, &df_val) != 0) return -1;
+    e->dflags = (int)df_val;
     for (int i = 0; i < 16; i++) {
         if (!goape_is_hex_char(p[50 + i])) return -1;
         e->hash[i] = p[50 + i];
@@ -184,8 +190,9 @@ static inline int goape_find_entry_by_off(
             if (goape_parse_hex_fixed(p + 25, 8, &out->doff) != 0) continue;
             if (goape_parse_hex_fixed(p + 33, 8, &out->dlen) != 0) continue;
             if (goape_parse_hex_fixed(p + 41, 8, &out->draw) != 0) continue;
-            if (p[49] < '0' || p[49] > '9') continue;
-            out->dflags = p[49] - '0';
+            uint64_t df_val = 0;
+            if (goape_parse_hex_fixed(p + 49, 1, &df_val) != 0) continue;
+            out->dflags = (int)df_val;
             int ok = 1;
             for (int i = 0; i < 16; i++) {
                 if (!goape_is_hex_char(p[50 + i])) { ok = 0; break; }
@@ -202,7 +209,7 @@ static inline int goape_find_entry_by_off(
 static inline void goape_bcj_arm64_decode_at(uint8_t *buf, size_t len, size_t base_off) {
     size_t n = len & ~(size_t)3;
     size_t i = 0;
-#if (defined(__aarch64__) || defined(__arm64__)) && defined(__ARM_NEON)
+#ifdef GOAPE_SIMD_NEON
     static const uint32_t k_step_bl[4]   = { 0u, 1u, 2u, 3u };
     static const uint32_t k_step_byte[4] = { 0u, 4u, 8u, 12u };
     uint32x4_t m_bl      = vdupq_n_u32(0xFC000000u);
@@ -259,7 +266,25 @@ static inline int goape_x86_test_msbyte(uint8_t b) {
 
 static inline void goape_bcj_x86_rip_decode_at(uint8_t *buf, size_t len, size_t base_off) {
     size_t i = 0;
+#ifdef GOAPE_SIMD_SSE2
+    const __m128i m_c7 = _mm_set1_epi8((char)0xC7);
+    const __m128i v_05 = _mm_set1_epi8((char)0x05);
+#endif
     while (i < len) {
+#ifdef GOAPE_SIMD_SSE2
+        if (i + 17 <= len) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(buf + i + 1));
+            int mask = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(v, m_c7), v_05));
+            if (mask == 0) {
+                i += 14;
+                continue;
+            }
+            unsigned c = (unsigned)__builtin_ctz((unsigned)mask);
+            if (c >= 3u) {
+                i += (size_t)(c - 2u);
+            }
+        }
+#endif
         uint8_t b0 = buf[i];
         if (i + 7 <= len &&
             (b0 == 0x48 || b0 == 0x4C || b0 == 0x44 || b0 == 0x41) &&
@@ -329,7 +354,22 @@ static inline void goape_bcj_x86_decode_at(uint8_t *buf, size_t len, size_t base
     size_t prev_pos = (size_t)-5;
     size_t limit = len - 5;
     size_t i = 0;
+#ifdef GOAPE_SIMD_SSE2
+    const __m128i m_fe = _mm_set1_epi8((char)0xFE);
+    const __m128i v_e8 = _mm_set1_epi8((char)0xE8);
+#endif
     while (i <= limit) {
+#ifdef GOAPE_SIMD_SSE2
+        if (i + 16 <= limit) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(buf + i));
+            int mask = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(v, m_fe), v_e8));
+            if (mask == 0) {
+                i += 16;
+                continue;
+            }
+            i += (size_t)__builtin_ctz((unsigned)mask);
+        } else
+#endif
         if ((buf[i] & 0xFE) != 0xE8) {
             i++;
             continue;
@@ -482,11 +522,11 @@ static inline int goape_exdiff_apply_chunk(
                 const uint8_t *dp = diff + d_pos;
                 uint8_t *wp = dst + dst_pos;
                 uint32_t k = 0;
-#if defined(__aarch64__) && defined(__ARM_NEON)
+#ifdef GOAPE_SIMD_NEON
                 for (; k + 16 <= add_l; k += 16) {
                     vst1q_u8(wp + k, vaddq_u8(vld1q_u8(op + k), vld1q_u8(dp + k)));
                 }
-#elif defined(__x86_64__) && defined(__SSE2__)
+#elif defined(GOAPE_SIMD_SSE2)
                 for (; k + 16 <= add_l; k += 16) {
                     _mm_storeu_si128((__m128i *)(wp + k), _mm_add_epi8(_mm_loadu_si128((const __m128i *)(op + k)), _mm_loadu_si128((const __m128i *)(dp + k))));
                 }
@@ -551,16 +591,12 @@ static inline int goape_exdiff_apply_stream(
 typedef uint32_t __attribute__((aligned(1))) goape_u32_ua;
 typedef uint64_t __attribute__((aligned(1))) goape_u64_ua;
 
-#if defined(__x86_64__) && defined(__SSE2__)
-#include <emmintrin.h>
-#define GOAPE_SIMD_SSE2 1
+#ifdef GOAPE_SIMD_SSE2
 typedef __m128i goape_v128;
 static inline goape_v128 goape_vload(const void *p) { return _mm_loadu_si128((const __m128i *)p); }
 static inline void goape_vstore(void *p, goape_v128 v) { _mm_storeu_si128((__m128i *)p, v); }
 static inline goape_v128 goape_vsplat8(uint8_t b) { return _mm_set1_epi8((char)b); }
-#elif defined(__aarch64__) && defined(__ARM_NEON)
-#include <arm_neon.h>
-#define GOAPE_SIMD_NEON 1
+#elif defined(GOAPE_SIMD_NEON)
 typedef uint8x16_t goape_v128;
 static inline goape_v128 goape_vload(const void *p) { return vld1q_u8((const uint8_t *)p); }
 static inline void goape_vstore(void *p, goape_v128 v) { vst1q_u8((uint8_t *)p, v); }
@@ -806,5 +842,251 @@ void *malloc(size_t n) { (void)n; return 0; }
 void *calloc(size_t a, size_t b) { (void)a; (void)b; return 0; }
 void free(void *p) { (void)p; }
 #endif
+
+static inline void goape_wr32_le(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static inline uint32_t goape_gopcln_add_nz(uint32_t d, uint32_t prev) {
+    if (d == 0) return 0;
+    uint32_t v = prev + d;
+    if (v < prev || v == 0) v++;
+    return v;
+}
+
+static inline size_t goape_gopcln_find_magic(const uint8_t *b, size_t n) {
+    if (n < 128) return (size_t)-1;
+    size_t lim = n - 128;
+    size_t i = 0;
+#ifdef GOAPE_SIMD_NEON
+    {
+        uint32x4_t target = vdupq_n_u32(0xfffffff1u);
+        for (; i + 16 <= lim; i += 16) {
+            uint32x4_t v = vld1q_u32((const uint32_t *)(const void *)(b + i));
+            uint32x4_t eq = vceqq_u32(v, target);
+            uint64x2_t eq64 = vreinterpretq_u64_u32(eq);
+            if ((vgetq_lane_u64(eq64, 0) | vgetq_lane_u64(eq64, 1)) != 0) {
+                for (size_t k = 0; k < 16; k += 4) {
+                    size_t pos = i + k;
+                    if (goape_rd32_le(b + pos) == 0xfffffff1u &&
+                        b[pos + 4] == 0x00 && b[pos + 5] == 0x00) {
+                        uint8_t minLC = b[pos + 6];
+                        uint8_t ptrSize = b[pos + 7];
+                        if (ptrSize == 8 && (minLC == 1 || minLC == 2 || minLC == 4)) {
+                            return pos;
+                        }
+                    }
+                }
+            }
+        }
+    }
+#elif defined(GOAPE_SIMD_SSE2)
+    {
+        __m128i target = _mm_set1_epi32((int)0xfffffff1u);
+        for (; i + 16 <= lim; i += 16) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(b + i));
+            int mask = _mm_movemask_epi8(_mm_cmpeq_epi32(v, target));
+            if (mask) {
+                for (size_t k = 0; k < 16; k += 4) {
+                    size_t pos = i + k;
+                    if (goape_rd32_le(b + pos) == 0xfffffff1u &&
+                        b[pos + 4] == 0x00 && b[pos + 5] == 0x00) {
+                        uint8_t minLC = b[pos + 6];
+                        uint8_t ptrSize = b[pos + 7];
+                        if (ptrSize == 8 && (minLC == 1 || minLC == 2 || minLC == 4)) {
+                            return pos;
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
+    /* Fast path: Go gopclntab is always 4/8-byte aligned in ELF/Mach-O/PE. */
+    for (; i <= lim; i += 4) {
+        if (goape_rd32_le(b + i) == 0xfffffff1u &&
+            b[i + 4] == 0x00 && b[i + 5] == 0x00) {
+            uint8_t minLC = b[i + 6];
+            uint8_t ptrSize = b[i + 7];
+            if (ptrSize == 8 && (minLC == 1 || minLC == 2 || minLC == 4)) {
+                return i;
+            }
+        }
+    }
+    for (i = 0; i <= lim; i++) {
+        if (b[i] == 0xf1 && b[i + 1] == 0xff && b[i + 2] == 0xff &&
+            b[i + 3] == 0xff && b[i + 4] == 0x00 && b[i + 5] == 0x00) {
+            uint8_t minLC = b[i + 6];
+            uint8_t ptrSize = b[i + 7];
+            if (ptrSize == 8 && (minLC == 1 || minLC == 2 || minLC == 4)) {
+                return i;
+            }
+        }
+    }
+    return (size_t)-1;
+}
+
+static inline size_t goape_gopcln_pctab_range_at(const uint8_t *b, size_t n, size_t idx, size_t *out_start) {
+    if (idx == (size_t)-1 || idx + 128 > n) return 0;
+    uint64_t pctab_off = (uint64_t)goape_rd32_le(b + idx + 56) | ((uint64_t)goape_rd32_le(b + idx + 60) << 32);
+    uint64_t pcln_off  = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+    if (pctab_off < pcln_off && pcln_off <= (uint64_t)(n - idx)) {
+        if (out_start) *out_start = idx + (size_t)pctab_off;
+        return (size_t)(pcln_off - pctab_off);
+    }
+    return 0;
+}
+
+static inline size_t goape_gopcln_pctab_len_at(const uint8_t *b, size_t n, size_t idx) {
+    return goape_gopcln_pctab_range_at(b, n, idx, 0);
+}
+
+/* Decode ftab, _func, pcdata[], funcdata[], and cutab (100% disjoint from pctab). */
+static inline void goape_gopcln_decode_meta_at(uint8_t *b, size_t n, size_t idx) {
+    if (idx == (size_t)-1 || idx + 128 > n) return;
+    uint64_t nfunc      = (uint64_t)goape_rd32_le(b + idx + 8)  | ((uint64_t)goape_rd32_le(b + idx + 12) << 32);
+    uint64_t cu_off     = (uint64_t)goape_rd32_le(b + idx + 40) | ((uint64_t)goape_rd32_le(b + idx + 44) << 32);
+    uint64_t filetab_off= (uint64_t)goape_rd32_le(b + idx + 48) | ((uint64_t)goape_rd32_le(b + idx + 52) << 32);
+    uint64_t pcln_off   = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+    if (nfunc == 0 || nfunc > 500000 || pcln_off > (uint64_t)(n - idx)) return;
+    uint64_t ftab_start = (uint64_t)idx + pcln_off;
+    if (ftab_start + (nfunc + 1) * 8 > (uint64_t)n) return;
+
+    /* 4. Reverse ftab delta forward */
+    uint32_t prev_e = goape_rd32_le(b + ftab_start);
+    uint32_t prev_f = goape_rd32_le(b + ftab_start + 4);
+    for (uint64_t i = 1; i < nfunc; i++) {
+        uint8_t *p = b + ftab_start + i * 8;
+        prev_e += goape_rd32_le(p);
+        prev_f += goape_rd32_le(p + 4);
+        goape_wr32_le(p, prev_e);
+        goape_wr32_le(p + 4, prev_f);
+    }
+
+    /* 3. Reverse _func + pcdata[] + funcdata[] delta */
+    uint32_t prev_fields[6] = {0, 0, 0, 0, 0, 0};
+    static const uint32_t f_offs[6] = {0, 4, 16, 20, 24, 32};
+    uint32_t prev_pc[16];
+    uint32_t prev_fd[16];
+    for (int k = 0; k < 16; k++) { prev_pc[k] = 0; prev_fd[k] = 0; }
+    for (uint64_t i = 0; i < nfunc; i++) {
+        uint32_t f = goape_rd32_le(b + ftab_start + i * 8 + 4);
+        uint64_t fo = ftab_start + (uint64_t)f;
+        if (fo + 44 > (uint64_t)n) continue;
+        uint32_t npcdata = goape_rd32_le(b + fo + 28);
+        uint32_t nfuncdata = (uint32_t)b[fo + 43];
+        for (int k = 0; k < 6; k++) {
+            uint8_t *p = b + fo + f_offs[k];
+            uint32_t d = goape_rd32_le(p);
+            if (d != 0) {
+                uint32_t v = goape_gopcln_add_nz(d, prev_fields[k]);
+                goape_wr32_le(p, v);
+                prev_fields[k] = v;
+            }
+        }
+        if (npcdata <= 16 && fo + 44 + (uint64_t)npcdata * 4 <= (uint64_t)n) {
+            for (uint32_t k = 0; k < npcdata; k++) {
+                uint8_t *p = b + fo + 44 + (uint64_t)k * 4;
+                uint32_t d = goape_rd32_le(p);
+                if (d != 0) {
+                    uint32_t v = goape_gopcln_add_nz(d, prev_pc[k]);
+                    goape_wr32_le(p, v);
+                    prev_pc[k] = v;
+                }
+            }
+            uint64_t fd_base = fo + 44 + (uint64_t)npcdata * 4;
+            if (nfuncdata <= 16 && fd_base + (uint64_t)nfuncdata * 4 <= (uint64_t)n) {
+                for (uint32_t k = 0; k < nfuncdata; k++) {
+                    uint8_t *p = b + fd_base + (uint64_t)k * 4;
+                    uint32_t d = goape_rd32_le(p);
+                    if (d != 0) {
+                        uint32_t v = goape_gopcln_add_nz(d, prev_fd[k]);
+                        goape_wr32_le(p, v);
+                        prev_fd[k] = v;
+                    }
+                }
+            }
+        }
+    }
+
+    /* 2. Reverse cutab delta */
+    if (cu_off < filetab_off && filetab_off <= (uint64_t)(n - idx) && (((filetab_off - cu_off) & 3) == 0)) {
+        uint64_t cu_start = (uint64_t)idx + cu_off;
+        uint64_t cu_end = (uint64_t)idx + filetab_off;
+        uint32_t prev_cu = 0;
+        for (uint64_t p = cu_start; p < cu_end; p += 4) {
+            uint32_t d = goape_rd32_le(b + p);
+            if (d != 0) {
+                uint32_t v = goape_gopcln_add_nz(d, prev_cu);
+                goape_wr32_le(b + p, v);
+                prev_cu = v;
+            }
+        }
+    }
+}
+
+/* Re-interleave pctab with branchless 1-byte varint fast path (100% disjoint from meta). */
+static inline void goape_gopcln_decode_pctab_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
+    if (idx == (size_t)-1 || idx + 128 > n || !scratch) return;
+    uint64_t pctab_off = (uint64_t)goape_rd32_le(b + idx + 56) | ((uint64_t)goape_rd32_le(b + idx + 60) << 32);
+    uint64_t pcln_off  = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+    if (pctab_off >= pcln_off || pcln_off > (uint64_t)(n - idx)) return;
+    size_t pc_len = (size_t)(pcln_off - pctab_off);
+    if (scratch_len < pc_len) return;
+
+    uint8_t *pc = b + idx + pctab_off;
+    size_t ui = 0, pi = pc_len, oi = 0;
+    while (ui + 1 < pi) {
+        uint8_t x = pc[ui];
+        uint8_t y = pc[pi - 1];
+        if (__builtin_expect((x | y) < 0x80u, 1)) {
+            ui++;
+            scratch[oi] = x;
+            scratch[oi + 1] = y;
+            size_t nz = (x != 0);
+            oi += 1u + nz;
+            pi -= nz;
+            continue;
+        }
+        ui++;
+        scratch[oi++] = x;
+        uint64_t v = (uint64_t)(x & 0x7Fu);
+        if (x >= 0x80u) {
+            unsigned sh = 7;
+            while (ui < pi) {
+                x = pc[ui++];
+                scratch[oi++] = x;
+                if (sh < 64) v |= (uint64_t)(x & 0x7Fu) << sh;
+                if (x < 0x80u) break;
+                sh += 7;
+            }
+        }
+        if (v == 0) continue;
+        while (pi > ui) {
+            y = pc[--pi];
+            scratch[oi++] = y;
+            if (y < 0x80u) break;
+        }
+    }
+    if (ui < pi) {
+        scratch[oi++] = pc[ui++];
+    }
+    if (oi == pc_len) {
+        typedef uint64_t __attribute__((aligned(1))) goape_pcln_u64_ua;
+        size_t i = 0;
+        for (; i + 8 <= pc_len; i += 8) {
+            *(goape_pcln_u64_ua *)(pc + i) = *(const goape_pcln_u64_ua *)(scratch + i);
+        }
+        for (; i < pc_len; i++) pc[i] = scratch[i];
+    }
+}
+
+static inline void goape_gopcln_decode_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
+    goape_gopcln_decode_meta_at(b, n, idx);
+    goape_gopcln_decode_pctab_at(b, n, idx, scratch, scratch_len);
+}
 
 #endif /* GOAPE_HDR_H */

@@ -298,7 +298,10 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 		if filterHasEXDiff(e.filter) {
 			df |= 4
 		}
-		fmt.Fprintf(&b, "#z:%s %08x%08x%08x%d%08x%08x%08x%d%s\n",
+		if filterHasGoPcln(e.filter) {
+			df |= 8
+		}
+		fmt.Fprintf(&b, "#z:%s %08x%08x%08x%d%08x%08x%08x%x%s\n",
 			code, e.offset, e.length, e.rawLength, compCode(e.compression),
 			e.dictOffset, e.dictSize, e.dictRawSize, df, e.hash16)
 	}
@@ -339,37 +342,6 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 		}
 	}
 
-	// Fast block-aligned slice reader _d <off> <len> -> stdout (4096B blocks for payloads, 512B for loaders).
-	source := "$s"
-	if cfg.autoAssimilate {
-		source = "$S"
-	}
-	fmt.Fprintf(&b, "_d(){ b=4096;[ $(($1%%4096)) = 0 ]||b=512;q=$(($2/b));r=$(($2%%b));[ $q = 0 ]||dd if=\"%s\" bs=$b skip=$(($1/b)) count=$q||return;[ $r = 0 ]||dd if=\"%s\" bs=1 skip=$(($1+q*b)) count=$r;} 2>/dev/null\n", source, source)
-	if cfg.autoAssimilate {
-		// A private hard link pins the source inode while another launch may replace
-		// the public path. Only create it for invocations that will assimilate.
-		b.WriteString("S=$s;k=$s.go-ape-src.$$;_u(){ rm -f -- \"$k\";}\n")
-		condition := ""
-		if cfg.controlFlags {
-			condition = "[ \"x$f\" = x--assimilate ]"
-		}
-		if condition != "" {
-			condition += "||"
-		}
-		condition += "{ [ -z \"${GOAPE_NO_ASSIMILATE:-}\" ]&&[ -w \"$s\" ];}"
-		magic2 := "MZ"
-		if unixOnly {
-			magic2 = "#!"
-		}
-		fmt.Fprintf(&b, "%s&&{ { ln -L -- \"$s\" \"$k\"||ln -- \"$s\" \"$k\";} 2>/dev/null&&{ S=$k;trap _u 0;trap '_u;exit 130' INT;trap '_u;exit 143' TERM;};[ \"$(_d 0 2)\" = '%s' ]||{ _u;exec \"$s\" \"$@\";};}\n", condition, magic2)
-	}
-	// 5. First-run / control-flag path: single `uname -sm` fork.
-	b.WriteString("um=$(uname -sm)\n")
-	if cfg.controlFlags {
-		list := stubTargetList(cfg)
-		fmt.Fprintf(&b, "[ \"x$f\" = x--go-ape-info ]&&{ echo \"format=%s host=$um targets=%s\";exit;}\n", FormatVersion, strings.Join(list, ","))
-	}
-
 	hasDarwinAMD64 := false
 	hasDarwinARM64 := false
 	darwinBothZstd := false
@@ -397,7 +369,25 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	}
 	darwinBothZstd = darwinAMD64Zstd && darwinARM64Zstd
 
-	b.WriteString("o=;lo=;cz=0\ncase $um in\n")
+	// Fast zero-fork warm path for --no-loader / gzip builds (omitted when --auto-assimilate
+	// replaces self on first run or when BIOS MBR leaves tight PE SizeOfHeaders <= 0x1000 budget).
+	fastShellWarm := hasNonZstd && !cfg.autoAssimilate && !cfg.enableBIOS
+
+	// 5. Host detection: zero-fork on warm --no-loader/gzip starts (MACHTYPE on macOS,
+	// private per-host cache on Linux), falling back to a single `uname -sm` fork.
+	if fastShellWarm {
+		b.WriteString("um=;hn=\ncase ${MACHTYPE:-} in arm64*darwin*)um='Darwin arm64';;x86_64*darwin*)um='Darwin x86_64';;esac\n")
+		b.WriteString("[ \"$um\" ]||! [ -r /proc/sys/kernel/hostname ]||{ read hn</proc/sys/kernel/hostname&&[ \"$c\" ]&&read um<\"$c/.u-$hn\" 2>/dev/null;}\n")
+		b.WriteString("[ \"$um\" ]||um=$(uname -sm)\n")
+	} else {
+		b.WriteString("um=$(uname -sm)\n")
+	}
+	if cfg.controlFlags {
+		list := stubTargetList(cfg)
+		fmt.Fprintf(&b, "[ \"x$f\" = x--go-ape-info ]&&{ echo \"format=%s host=$um targets=%s\";exit;}\n", FormatVersion, strings.Join(list, ","))
+	}
+
+	b.WriteString("o=;lo=;h=;cz=0\ncase $um in\n")
 	emittedDarwinCombined := false
 	for _, e := range cfg.entries {
 		if e.os == "windows" {
@@ -464,6 +454,44 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	b.WriteString("esac\n")
 	b.WriteString("[ \"$o$lo\" ]||{ echo \"$0: unsupported $um\">&2;exit 126;}\n")
 
+	if fastShellWarm {
+		if cfg.controlFlags {
+			b.WriteString("if [ \"$h\" ]&&[ \"$c\" ];then t=$c/p-$h/${s##*/};if [ -x \"$t\" ];then case $f in --assimilate|--go-ape-info);;*)export GOAPE_SOURCE=\"$s\" GOAPE_PAYLOAD=\"$t\";[ \"${BASH_VERSION:-}${ZSH_VERSION:-}${KSH_VERSION:-}\" ]&&exec -a \"$0\" \"$t\" \"$@\";exec \"$t\" \"$@\";;esac;fi;fi\n")
+		} else {
+			b.WriteString("if [ \"$h\" ]&&[ \"$c\" ];then t=$c/p-$h/${s##*/};[ -x \"$t\" ]&&{ export GOAPE_SOURCE=\"$s\" GOAPE_PAYLOAD=\"$t\";[ \"${BASH_VERSION:-}${ZSH_VERSION:-}${KSH_VERSION:-}\" ]&&exec -a \"$0\" \"$t\" \"$@\";exec \"$t\" \"$@\";};fi\n")
+		}
+	}
+
+	// Fast 3-stage block-aligned slice reader _d <off> <len> -> stdout
+	// (4096B/512B bulk + 64B medium + <=63B tail; 2.2x faster than bs=4096+bs=1).
+	source := "$s"
+	if cfg.autoAssimilate {
+		source = "$S"
+	}
+	if cfg.enableBIOS {
+		fmt.Fprintf(&b, "_d(){ b=4096;[ $(($1%%4096)) = 0 ]||b=512;q=$(($2/b));r=$(($2%%b));[ $q = 0 ]||dd if=\"%s\" bs=$b skip=$(($1/b)) count=$q||return;[ $r = 0 ]||dd if=\"%s\" bs=1 skip=$(($1+q*b)) count=$r;} 2>/dev/null\n", source, source)
+	} else {
+		fmt.Fprintf(&b, "_d(){ b=4096;[ $(($1%%4096)) = 0 ]||b=512;q=$(($2/b));r=$(($2%%b));[ $q = 0 ]||dd if=\"%s\" bs=$b skip=$(($1/b)) count=$q||return;p=$(($1+q*b));q=$((r/64));r=$((r%%64));[ $q = 0 ]||dd if=\"%s\" bs=64 skip=$((p/64)) count=$q||return;[ $r = 0 ]||dd if=\"%s\" bs=1 skip=$((p+q*64)) count=$r;} 2>/dev/null\n", source, source, source)
+	}
+	if cfg.autoAssimilate {
+		// A private hard link pins the source inode while another launch may replace
+		// the public path. Only create it for invocations that will assimilate.
+		b.WriteString("S=$s;k=$s.go-ape-src.$$;_u(){ rm -f -- \"$k\";}\n")
+		condition := ""
+		if cfg.controlFlags {
+			condition = "[ \"x$f\" = x--assimilate ]"
+		}
+		if condition != "" {
+			condition += "||"
+		}
+		condition += "{ [ -z \"${GOAPE_NO_ASSIMILATE:-}\" ]&&[ -w \"$s\" ];}"
+		magic2 := "MZ"
+		if unixOnly {
+			magic2 = "#!"
+		}
+		fmt.Fprintf(&b, "%s&&{ { ln -L -- \"$s\" \"$k\"||ln -- \"$s\" \"$k\";} 2>/dev/null&&{ S=$k;trap _u 0;trap '_u;exit 130' INT;trap '_u;exit 143' TERM;};[ \"$(_d 0 2)\" = '%s' ]||{ _u;exec \"$s\" \"$@\";};}\n", condition, magic2)
+	}
+
 	if hasNonZstd {
 		b.WriteString("_x(){ if [ \"$cz\" = 1 ];then _d $o $l|gzip -dc;else _d $o $l;fi>\"$1\"&&chmod -- 755 \"$1\";}\n")
 	}
@@ -471,6 +499,9 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	// Ensure writable cache dir lazily.
 	b.WriteString("_m(){ [ -d \"$1\" ]||(umask 077&&mkdir -p -- \"$1\")2>/dev/null;[ -w \"$1\" ];}\n")
 	b.WriteString("[ \"$c\" ]&&_m \"$c\"||{ c=${TMPDIR:-/tmp}/.go-ape-$(id -u 2>/dev/null||echo 0);_m \"$c\";}||{ echo \"$0: no cache\">&2;exit 126;}\n")
+	if fastShellWarm {
+		b.WriteString("[ \"$hn\" ]&&[ ! -f \"$c/.u-$hn\" ]&&{ printf '%s\\n' \"$um\">\"$c/.u-$hn.$$\"&&mv -f -- \"$c/.u-$hn.$$\" \"$c/.u-$hn\";} 2>/dev/null\n")
+	}
 	fmt.Fprintf(&b, "L=$c/.go-ape-ldr-%s\n", ldrVer)
 
 	// Bootstrap the gzip-compressed shared native fast-loader once per host.

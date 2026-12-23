@@ -705,7 +705,7 @@ type capeCostModel struct {
 	deltaRest  int
 	litFirst   [4][256]float32
 	litRest    [4][256]float32
-	tokCost    [256]float32
+	tokCost    [4][256]float32
 	offCost    [4][64]float32
 	alCost     [16]float32
 }
@@ -733,8 +733,10 @@ func capeDefaultCosts(dFirst, dRest int) capeCostModel {
 			cm.offCost[l][i] = 5.5
 		}
 	}
-	for i := 0; i < 256; i++ {
-		cm.tokCost[i] = 6.5
+	for l := 0; l < 4; l++ {
+		for i := 0; i < 256; i++ {
+			cm.tokCost[l][i] = 6.5
+		}
 	}
 	for i := 0; i < 16; i++ {
 		cm.alCost[i] = 3.5
@@ -752,9 +754,9 @@ func capeVarintBits(v int) float32 {
 	return 24
 }
 
-func (cm *capeCostModel) matchCost(ll, ml, off, mode int) float32 {
+func (cm *capeCostModel) matchCost(seqPos4, ll, ml, off, mode int) float32 {
 	tok := capeMakeToken(ll, ml, mode)
-	c := cm.tokCost[tok]
+	c := cm.tokCost[seqPos4][tok]
 	if ll >= 7 {
 		c += capeVarintBits(ll - 7)
 	}
@@ -768,10 +770,14 @@ func (cm *capeCostModel) matchCost(ll, ml, off, mode int) float32 {
 		}
 	}
 	if mode == 3 {
-		slot, eb, _, al := capeOffToSlot(off)
-		c += cm.offCost[capeMLToOfCtx(ml)][slot] + float32(eb)
-		if al >= 0 {
-			c += cm.alCost[al]
+		if off < 0 {
+			c += cm.offCost[capeMLToOfCtx(ml)][63]
+		} else {
+			slot, eb, _, al := capeOffToSlot(off)
+			c += cm.offCost[capeMLToOfCtx(ml)][slot] + float32(eb)
+			if al >= 0 {
+				c += cm.alCost[al]
+			}
 		}
 	}
 	return c
@@ -784,7 +790,7 @@ type capeDPState struct {
 	off    int32
 	mode   int8
 	litRun uint32
-	rep    [3]int32
+	rep    [4]int32
 }
 
 type capeMatchCand struct{ length, off int }
@@ -805,7 +811,7 @@ func newCapeMatchCache(blen int) *capeMatchCache {
 	}
 }
 
-func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, blockEnd int, initRep [3]int32, cm *capeCostModel) ([]capeSeq, [3]int32) {
+func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, blockEnd int, initRep [4]int32, cm *capeCostModel) ([]capeSeq, [4]int32) {
 	data := mf.buf
 	blen := blockEnd - blockStart
 	dp := make([]capeDPState, blen+1)
@@ -844,9 +850,11 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			dp[i+1] = capeDPState{cost: lc, prev: int32(i), mode: -1, litRun: st.litRun + 1, rep: st.rep}
 		}
 
+		seqPos4 := (pos - int(st.litRun) - mf.dlen) & 3
+
 		// 1b. 1-byte rep0 ShortRep
 		if off0 := int(st.rep[0]); off0 > 0 && off0 <= pos && data[pos] == data[pos-off0] {
-			sc := st.cost + cm.matchCost(int(st.litRun), 1, off0, 0)
+			sc := st.cost + cm.matchCost(seqPos4, int(st.litRun), 1, off0, 0)
 			if sc < dp[i+1].cost {
 				dp[i+1] = capeDPState{cost: sc, prev: int32(i), ml: 1, off: int32(off0), mode: 0, rep: st.rep}
 			}
@@ -871,22 +879,29 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 				}
 				if ml >= 64 {
 					mode := 3
-					newRep := [3]int32{1, st.rep[0], st.rep[1]}
-					for r := 0; r < 3; r++ {
+					offArg := 1
+					newRep := [4]int32{1, st.rep[0], st.rep[1], st.rep[2]}
+					for r := 0; r < 4; r++ {
 						if st.rep[r] == 1 {
-							mode = r
-							newRep = st.rep
-							if r == 1 {
-								newRep[1], newRep[0] = newRep[0], 1
-							} else if r == 2 {
-								newRep[2], newRep[1], newRep[0] = newRep[1], newRep[0], 1
+							if r < 3 {
+								mode = r
+								newRep = st.rep
+								if r == 1 {
+									newRep[1], newRep[0] = newRep[0], 1
+								} else if r == 2 {
+									newRep[2], newRep[1], newRep[0] = newRep[1], newRep[0], 1
+								}
+							} else {
+								mode = 3
+								offArg = -1
+								newRep = [4]int32{1, st.rep[0], st.rep[1], st.rep[2]}
 							}
 							break
 						}
 					}
-					mc := st.cost + cm.matchCost(int(st.litRun), ml, 1, mode)
-					if mc < dp[i+ml].cost {
-						dp[i+ml] = capeDPState{cost: mc, prev: int32(i), ml: uint16(ml), off: 1, mode: int8(mode), rep: newRep}
+					mcCost := st.cost + cm.matchCost(seqPos4, int(st.litRun), ml, offArg, mode)
+					if mcCost < dp[i+ml].cost {
+						dp[i+ml] = capeDPState{cost: mcCost, prev: int32(i), ml: uint16(ml), off: int32(offArg), mode: int8(mode), rep: newRep}
 					}
 					if dp[i+ml].cost < inf {
 						i += ml - 1
@@ -896,9 +911,9 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			}
 		}
 
-		// 2. rep0..rep2 (len >= 2)
+		// 2. rep0..rep3 (len >= 2)
 		maxRepLen := 0
-		for r := 0; r < 3; r++ {
+		for r := 0; r < 4; r++ {
 			off := int(st.rep[r])
 			if off <= 0 || off > pos {
 				continue
@@ -917,15 +932,21 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 				maxRepLen = ml
 			}
 			newRep := st.rep
+			modeR := r
+			offR := off
 			if r == 1 {
 				newRep[1], newRep[0] = newRep[0], int32(off)
 			} else if r == 2 {
 				newRep[2], newRep[1], newRep[0] = newRep[1], newRep[0], int32(off)
+			} else if r == 3 {
+				newRep = [4]int32{int32(off), st.rep[0], st.rep[1], st.rep[2]}
+				modeR = 3
+				offR = -1
 			}
 			tryR := func(l int) {
-				mc := st.cost + cm.matchCost(int(st.litRun), l, off, r)
-				if mc < dp[i+l].cost {
-					dp[i+l] = capeDPState{cost: mc, prev: int32(i), ml: uint16(l), off: int32(off), mode: int8(r), rep: newRep}
+				mcCost := st.cost + cm.matchCost(seqPos4, int(st.litRun), l, offR, modeR)
+				if mcCost < dp[i+l].cost {
+					dp[i+l] = capeDPState{cost: mcCost, prev: int32(i), ml: uint16(l), off: int32(offR), mode: int8(modeR), rep: newRep}
 				}
 			}
 			if ml <= 16 {
@@ -947,15 +968,21 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			continue
 		}
 
-		// 2b. Close 2-byte match
-		if p2 := mf.prev2[pos]; p2 >= 0 {
+		// 2b. Close 2-byte match (4-step chain up to 4096)
+		p2 := mf.prev2[pos]
+		for s2 := 0; p2 >= 0 && s2 < 4; s2++ {
 			off := pos - int(p2)
-			if off <= 2048 && data[int(p2)] == data[pos] && data[int(p2)+1] == data[pos+1] {
-				mc := st.cost + cm.matchCost(int(st.litRun), 2, off, 3)
-				if mc < dp[i+2].cost {
-					dp[i+2] = capeDPState{cost: mc, prev: int32(i), ml: 2, off: int32(off), mode: 3, rep: [3]int32{int32(off), st.rep[0], st.rep[1]}}
-				}
+			if off > 4096 {
+				break
 			}
+			if data[int(p2)] == data[pos] && data[int(p2)+1] == data[pos+1] {
+				mcCost := st.cost + cm.matchCost(seqPos4, int(st.litRun), 2, off, 3)
+				if mcCost < dp[i+2].cost {
+					dp[i+2] = capeDPState{cost: mcCost, prev: int32(i), ml: 2, off: int32(off), mode: 3, rep: [4]int32{int32(off), st.rep[0], st.rep[1], st.rep[2]}}
+				}
+				break
+			}
+			p2 = mf.prev2[p2]
 		}
 
 		// 3. 3B / 4B / 6B hash chains with aligned-offset preference (cached per block across DP passes)
@@ -970,7 +997,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			bestAligned := false
 			if rem >= 3 {
 				p := mf.prev3[pos]
-				for steps := 0; p >= 0 && steps < 16; steps++ {
+				for steps := 0; p >= 0 && steps < 32; steps++ {
 					off := pos - int(p)
 					if off > (1 << 19) {
 						break
@@ -1004,7 +1031,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 			if rem >= 4 && bestLen < 128 && bestLen < lim {
 				p := mf.prev4[pos]
 				v0 := binary.LittleEndian.Uint32(data[pos:])
-				for steps := 0; p >= 0 && steps < 48; steps++ {
+				for steps := 0; p >= 0 && steps < 96; steps++ {
 					off := pos - int(p)
 					if off > (1 << 23) {
 						break
@@ -1042,7 +1069,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 				p := mf.prev6[pos]
 				v0 := binary.LittleEndian.Uint32(data[pos:])
 				v1 := binary.LittleEndian.Uint16(data[pos+4:])
-				for steps := 0; p >= 0 && steps < 64; steps++ {
+				for steps := 0; p >= 0 && steps < 128; steps++ {
 					off := pos - int(p)
 					if off > (1 << 23) {
 						break
@@ -1089,7 +1116,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 		for ci := 0; ci < nc; ci++ {
 			off := candsSlice[ci].off
 			ml := candsSlice[ci].length
-			newRep := [3]int32{int32(off), st.rep[0], st.rep[1]}
+			newRep := [4]int32{int32(off), st.rep[0], st.rep[1], st.rep[2]}
 			minL := 3
 			if ci > 0 {
 				minL = candsSlice[ci-1].length + 1
@@ -1098,7 +1125,7 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 				if ml > 16 && l < ml-1 && l != minL && l != 4 && l != 8 {
 					continue
 				}
-				mcCost := st.cost + cm.matchCost(int(st.litRun), l, off, 3)
+				mcCost := st.cost + cm.matchCost(seqPos4, int(st.litRun), l, off, 3)
 				if mcCost < dp[i+l].cost {
 					dp[i+l] = capeDPState{cost: mcCost, prev: int32(i), ml: uint16(l), off: int32(off), mode: 3, rep: newRep}
 				}
@@ -1139,18 +1166,19 @@ func capeOptimalParse(mf *capeMatchFinder, mc *capeMatchCache, blockStart, block
 	return seqs, dp[blen].rep
 }
 
-func capeUpdateCosts(mf *capeMatchFinder, blockStart int, initRep [3]int32, seqs []capeSeq, dFirst, dRest int) capeCostModel {
+func capeUpdateCosts(mf *capeMatchFinder, blockStart int, initRep [4]int32, seqs []capeSeq, dFirst, dRest int) capeCostModel {
 	data := mf.buf
 	var cm capeCostModel
 	cm.deltaFirst = dFirst
 	cm.deltaRest = dRest
 	var litFC, litRC [4][256]uint32
-	var tokC [256]uint32
+	var tokC [4][256]uint32
 	var offC [4][64]uint32
 	var alC [16]uint32
 	pos := blockStart
 	rep := initRep
 	for _, s := range seqs {
+		seqPos4 := (pos - mf.dlen) & 3
 		for k := 0; k < s.ll; k++ {
 			p4 := (pos - mf.dlen) & 3
 			b := data[pos]
@@ -1170,14 +1198,19 @@ func capeUpdateCosts(mf *capeMatchFinder, blockStart int, initRep [3]int32, seqs
 		if s.ml == 0 {
 			continue
 		}
-		tokC[capeMakeToken(s.ll, s.ml, s.mode)]++
+		tokC[seqPos4][capeMakeToken(s.ll, s.ml, s.mode)]++
 		if s.mode == 3 {
-			slot, _, _, al := capeOffToSlot(s.off)
-			offC[capeMLToOfCtx(s.ml)][slot]++
-			if al >= 0 {
-				alC[al]++
+			if s.off < 0 {
+				offC[capeMLToOfCtx(s.ml)][63]++
+				rep = [4]int32{rep[3], rep[0], rep[1], rep[2]}
+			} else {
+				slot, _, _, al := capeOffToSlot(s.off)
+				offC[capeMLToOfCtx(s.ml)][slot]++
+				if al >= 0 {
+					alC[al]++
+				}
+				rep = [4]int32{int32(s.off), rep[0], rep[1], rep[2]}
 			}
-			rep = [3]int32{int32(s.off), rep[0], rep[1]}
 		} else if s.mode == 1 {
 			rep[1], rep[0] = rep[0], rep[1]
 		} else if s.mode == 2 {
@@ -1204,9 +1237,9 @@ func capeUpdateCosts(mf *capeMatchFinder, blockStart int, initRep [3]int32, seqs
 	for l := 0; l < 4; l++ {
 		toBits(litFC[l][:], cm.litFirst[l][:])
 		toBits(litRC[l][:], cm.litRest[l][:])
+		toBits(tokC[l][:], cm.tokCost[l][:])
 		toBits(offC[l][:], cm.offCost[l][:])
 	}
-	toBits(tokC[:], cm.tokCost[:])
 	toBits(alC[:], cm.alCost[:])
 	return cm
 }
@@ -1214,20 +1247,22 @@ func capeUpdateCosts(mf *capeMatchFinder, blockStart int, initRep [3]int32, seqs
 type capeBlockState struct {
 	hasPrev bool
 	litMode byte
+	tok4    bool
 	litT    [4]capeHuffTable
-	tokT    capeHuffTable
+	tokT    [4]capeHuffTable
 	offT    [4]capeHuffTable
 	alT     capeHuffTable
 	extT    capeHuffTable
 }
 
-func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]int32, seqs []capeSeq, prev *capeBlockState) ([]byte, capeBlockState, bool) {
+func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [4]int32, seqs []capeSeq, prev *capeBlockState) ([]byte, capeBlockState, bool) {
 	data := mf.buf
 	blen := blockEnd - blockStart
 
 	var rawLits, subLits, xorLits, firstSub, firstXor, restRaw []byte
 	var laneRaw, laneSub, laneXor [4][]byte
 	var toks, als []byte
+	var tokLanes [4][]byte
 	var offCtx [4][]byte
 	var extLens, offBits []byte
 	var obAcc uint64
@@ -1250,6 +1285,7 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 	nSeqs := 0
 	nOffs := 0
 	for _, s := range seqs {
+		seqPos4 := (pos - mf.dlen) & 3
 		for k := 0; k < s.ll; k++ {
 			rb := data[pos]
 			sb, xb := rb, rb
@@ -1277,7 +1313,9 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 			continue
 		}
 		nSeqs++
-		toks = append(toks, capeMakeToken(s.ll, s.ml, s.mode))
+		tk := capeMakeToken(s.ll, s.ml, s.mode)
+		toks = append(toks, tk)
+		tokLanes[seqPos4] = append(tokLanes[seqPos4], tk)
 		if s.ll >= 7 {
 			extLens = capeWriteVarint(extLens, uint64(s.ll-7))
 		}
@@ -1291,15 +1329,21 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 			}
 		}
 		if s.mode == 3 {
-			slot, eb, ev, al := capeOffToSlot(s.off)
 			oc := capeMLToOfCtx(s.ml)
-			offCtx[oc] = append(offCtx[oc], slot)
-			nOffs++
-			if al >= 0 {
-				als = append(als, byte(al))
+			if s.off < 0 {
+				offCtx[oc] = append(offCtx[oc], 63)
+				nOffs++
+				rep = [4]int32{rep[3], rep[0], rep[1], rep[2]}
+			} else {
+				slot, eb, ev, al := capeOffToSlot(s.off)
+				offCtx[oc] = append(offCtx[oc], slot)
+				nOffs++
+				if al >= 0 {
+					als = append(als, byte(al))
+				}
+				writeOffBits(ev, eb)
+				rep = [4]int32{int32(s.off), rep[0], rep[1], rep[2]}
 			}
-			writeOffBits(ev, eb)
-			rep = [3]int32{int32(s.off), rep[0], rep[1]}
 		} else if s.mode == 1 {
 			rep[1], rep[0] = rep[0], rep[1]
 		} else if s.mode == 2 {
@@ -1333,11 +1377,54 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 
 	var pTok, pAl, pExt *capeHuffTable
 	if prev.hasPrev {
-		pTok = &prev.tokT
+		if !prev.tok4 {
+			pTok = &prev.tokT[0]
+		}
 		pAl = &prev.alT
 		pExt = &prev.extT
 	}
-	bTok, rTok, tTok := encodeHuffStream(toks, 256, capeMaxBits, pTok)
+	bTok0, rTok0, tTok0 := encodeHuffStream(toks, 256, capeMaxBits, pTok)
+	bTok, rTok, bestTok4 := bTok0, rTok0, false
+	tTok := [4]capeHuffTable{tTok0}
+
+	// Also try 4-lane (pos&3) token context (pb=2, btype=3)!
+	var tokHdr []byte
+	for l := 0; l < 4; l++ {
+		tokHdr = capeWriteVarint(tokHdr, uint64(len(tokLanes[l])))
+	}
+	var tTok4F [4]capeHuffTable
+	var bTok4F []byte
+	bTok4F = append(bTok4F, tokHdr...)
+	for l := 0; l < 4; l++ {
+		var cnts [256]uint32
+		for _, v := range tokLanes[l] {
+			cnts[v]++
+		}
+		tTok4F[l] = capeBuildHuffTable(cnts[:], 256, capeMaxBits)
+		bTok4F = append(bTok4F, capeSerializeHuff(&tTok4F[l])...)
+	}
+	bTok4F = append(bTok4F, capeEncodeHuffLanesBody(&tokLanes, &tTok4F)...)
+	if len(bTok4F) < len(bTok) {
+		bTok, rTok, bestTok4, tTok = bTok4F, false, true, tTok4F
+	}
+	if prev.hasPrev && prev.tok4 {
+		ok := true
+		for l := 0; l < 4; l++ {
+			if !capeHuffCovers(&prev.tokT[l], tokLanes[l]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			var bTok4R []byte
+			bTok4R = append(bTok4R, tokHdr...)
+			bTok4R = append(bTok4R, capeEncodeHuffLanesBody(&tokLanes, &prev.tokT)...)
+			if len(bTok4R) < len(bTok) {
+				bTok, rTok, bestTok4, tTok = bTok4R, true, true, prev.tokT
+			}
+		}
+	}
+
 	bAl, rAl, tAl := encodeHuffStream(als, 16, capeAlBits, pAl)
 	bExt, rExt, tExt := encodeHuffStream(extLens, 256, capeMaxBits, pExt)
 
@@ -1472,6 +1559,7 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 	next := capeBlockState{
 		hasPrev: true,
 		litMode: bestLitMode,
+		tok4:    bestTok4,
 		litT:    bestLitT,
 		tokT:    tTok,
 		offT:    tOff,
@@ -1497,7 +1585,11 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 	}
 
 	var out []byte
-	out = append(out, 2)
+	btype := byte(2)
+	if bestTok4 {
+		btype = 3
+	}
+	out = append(out, btype)
 	out = capeWriteVarint(out, uint64(blen))
 	out = capeWriteVarint(out, uint64(nSeqs))
 	out = capeWriteVarint(out, uint64(len(rawLits)))
@@ -1531,7 +1623,7 @@ func capeEncodeBlock(mf *capeMatchFinder, blockStart, blockEnd int, initRep [3]i
 func capeEncodeFrame(dict, chunk []byte, isARM64 bool) []byte {
 	mf := newCapeMatchFinder(dict, chunk)
 	var fbuf []byte
-	rep := [3]int32{1, 4, 8}
+	rep := [4]int32{1, 4, 8, 16}
 	var prev capeBlockState
 	dMode := 1
 	if isARM64 {
@@ -1566,6 +1658,16 @@ func capeEncodeFrame(dict, chunk []byte, isARM64 bool) []byte {
 		bestBlk, bestSt, bestUpd := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqsA, &prev)
 		bestRep := repA
 
+		// Cheap cached DP pass with raw literal costs (dFirst=0) when raw/4-lane raw won!
+		if bestSt.litMode == 0 || bestSt.litMode == 3 {
+			cmRaw := capeUpdateCosts(mf, mf.dlen+bs, rep, seqsA, 0, 0)
+			seqsR, repR := capeOptimalParse(mf, mc, mf.dlen+bs, mf.dlen+be, rep, &cmRaw)
+			bR, stR, updR := capeEncodeBlock(mf, mf.dlen+bs, mf.dlen+be, rep, seqsR, &prev)
+			if len(bR) < len(bestBlk) {
+				bestBlk, bestSt, bestUpd, bestRep = bR, stR, updR, repR
+			}
+		}
+
 		fbuf = append(fbuf, bestBlk...)
 		if bestUpd {
 			rep = bestRep
@@ -1577,20 +1679,49 @@ func capeEncodeFrame(dict, chunk []byte, isARM64 bool) []byte {
 	return fbuf
 }
 
-func capeFrameStride(n int) int {
+func capeFrameRanges(n int) [][2]int {
+	if n <= 0 {
+		return nil
+	}
 	if n < (512 << 10) {
-		return n
+		return [][2]int{{0, n}}
 	}
-	nFrames := 4
+	if n < (1024 << 10) {
+		stride := ((n+3)/4 + 4095) &^ 4095
+		var out [][2]int
+		for off := 0; off < n; off += stride {
+			end := off + stride
+			if end > n {
+				end = n
+			}
+			out = append(out, [2]int{off, end})
+		}
+		return out
+	}
+	// Asymmetric parallel frame layout for >= 1 MiB:
+	// Frame 0 is 128 KiB so macOS decodes Mach-O headers in ~0.11 ms and overlaps dlopen()
+	// immediately while worker threads decode the remaining frames (7 frames for 1-3 MiB,
+	// 11 frames for >= 3 MiB for 1-wave 12-core decode without 16-frame size loss!).
+	const f0 = 128 << 10
+	nRest := 7
 	if n >= (3072 << 10) {
-		nFrames = 16
-	} else if n >= (1024 << 10) {
-		nFrames = 8
+		nRest = 11
 	}
-	return ((n+nFrames-1)/nFrames + 4095) &^ 4095
+	out := make([][2]int, 0, 1+nRest)
+	out = append(out, [2]int{0, f0})
+	rem := n - f0
+	stride := ((rem+nRest-1)/nRest + 4095) &^ 4095
+	for off := f0; off < n; off += stride {
+		end := off + stride
+		if end > n {
+			end = n
+		}
+		out = append(out, [2]int{off, end})
+	}
+	return out
 }
 
-// capeBytes compresses src into a multi-frame CAPE container (1, 4, or 8 parallel frames).
+// capeBytes compresses src into a multi-frame CAPE container (1, 4, or asymmetric 8 parallel frames).
 func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
 	if len(src) == 0 {
 		out := make([]byte, capeHdrSize+capeEntSize)
@@ -1598,17 +1729,10 @@ func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
 		binary.LittleEndian.PutUint32(out[4:8], 1)
 		return out, nil
 	}
-	stride := capeFrameStride(len(src))
-	if stride <= 0 {
-		stride = len(src)
-	}
-	var slices [][]byte
-	for off := 0; off < len(src); off += stride {
-		end := off + stride
-		if end > len(src) {
-			end = len(src)
-		}
-		slices = append(slices, src[off:end])
+	ranges := capeFrameRanges(len(src))
+	slices := make([][]byte, len(ranges))
+	for i, r := range ranges {
+		slices[i] = src[r[0]:r[1]]
 	}
 	frames := make([][]byte, len(slices))
 	workers := runtime.NumCPU()
@@ -1651,45 +1775,24 @@ func capeBytes(src, dict []byte, isARM64 bool) ([]byte, error) {
 	return out, nil
 }
 
-func capeExdiffStride(n int) int {
-	if n < (512 << 10) {
-		return n
-	}
-	nFrames := 4
-	if n >= (3072 << 10) {
-		nFrames = 8
-	}
-	return ((n+nFrames-1)/nFrames + 4095) &^ 4095
-}
-
-// exdiffCompressCape encodes newData as 1..8 parallel CAPE-compressed GXDF chunks against sidx.
+// exdiffCompressCape encodes newData as parallel CAPE-compressed GXDF chunks against sidx,
+// using the exact same capeFrameRanges boundaries as bcjX86EncodeChunkedFor.
 func exdiffCompressCape(sidx *suffixIndex, newData []byte, isARM64 bool) ([]byte, error) {
 	if len(newData) == 0 {
 		return nil, errors.New("exdiff: empty payload")
 	}
-	stride := capeExdiffStride(len(newData))
-	if stride <= 0 {
-		stride = len(newData)
-	}
-	var offs []int
-	for off := 0; off < len(newData); off += stride {
-		offs = append(offs, off)
-	}
-	chunks := make([][]byte, len(offs))
-	frames := make([][]byte, len(offs))
+	ranges := capeFrameRanges(len(newData))
+	chunks := make([][]byte, len(ranges))
+	frames := make([][]byte, len(ranges))
 	var wg sync.WaitGroup
-	for i, off := range offs {
+	for i, r := range ranges {
 		wg.Add(1)
-		go func(idx, o int) {
+		go func(idx int, rng [2]int) {
 			defer wg.Done()
-			end := o + stride
-			if end > len(newData) {
-				end = len(newData)
-			}
-			ch := exdiffEncodeChunk(sidx, newData[o:end], uint32(o))
+			ch := exdiffEncodeChunk(sidx, newData[rng[0]:rng[1]], uint32(rng[0]))
 			chunks[idx] = ch
 			frames[idx] = capeEncodeFrame(nil, ch, isARM64)
-		}(i, off)
+		}(i, r)
 	}
 	wg.Wait()
 
@@ -1706,7 +1809,7 @@ func exdiffCompressCape(sidx *suffixIndex, newData []byte, isARM64 bool) ([]byte
 		ent := capeHdrSize + i*capeEntSize
 		binary.LittleEndian.PutUint32(out[ent+0:], uint32(len(f)))
 		binary.LittleEndian.PutUint32(out[ent+4:], uint32(len(chunks[i])))
-		binary.LittleEndian.PutUint32(out[ent+8:], uint32(offs[i]))
+		binary.LittleEndian.PutUint32(out[ent+8:], uint32(ranges[i][0]))
 		copy(out[p:], f)
 		p += len(f)
 	}
@@ -1726,12 +1829,13 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 	dst := make([]byte, rawLen)
 	pos := 0
 	outPos := 0
-	rep := [3]uint32{1, 4, 8}
+	rep := [4]uint32{1, 4, 8, 16}
 	hasPrev := false
 
 	var litT [4]capeHuffTable
+	var tokT [4]capeHuffTable
 	var offT [4]capeHuffTable
-	var tokT, alT, extT capeHuffTable
+	var alT, extT capeHuffTable
 	litBuf := make([]byte, capeMaxBlock)
 	lit0Buf := make([]byte, capeMaxBlock)
 	tokBuf := make([]byte, capeMaxBlock)
@@ -1781,7 +1885,7 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 			outPos += blen
 			continue
 		}
-		if btype != 2 || blen > capeMaxBlock {
+		if (btype != 2 && btype != 3) || blen > capeMaxBlock {
 			return nil, fmt.Errorf("cape: invalid block type %d or size %d", btype, blen)
 		}
 
@@ -1944,16 +2048,61 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 			}
 		}
 
-		tp := 0
-		if !reuseTok {
-			t, err := capeDeserializeHuff(sTok, &tp, 256, capeMaxBits)
-			if err != nil {
+		var tokLaneOff, tokLaneLen, tokLaneIdx [4]int
+		if btype == 2 {
+			tp := 0
+			if !reuseTok {
+				t, err := capeDeserializeHuff(sTok, &tp, 256, capeMaxBits)
+				if err != nil {
+					return nil, err
+				}
+				tokT[0] = t
+			}
+			if err := capeDecodeHuff4Body(sTok[tp:], &tokT[0], tokBuf[:nSeqs]); err != nil {
 				return nil, err
 			}
-			tokT = t
-		}
-		if err := capeDecodeHuff4Body(sTok[tp:], &tokT, tokBuf[:nSeqs]); err != nil {
-			return nil, err
+		} else {
+			tp := 0
+			tCur := 0
+			for l := 0; l < 4; l++ {
+				cnt, err := capeReadVarint(sTok, &tp)
+				if err != nil || cnt > uint64(capeMaxBlock-tCur) {
+					return nil, errors.New("cape: tok lane count overflow")
+				}
+				tokLaneOff[l], tokLaneLen[l] = tCur, int(cnt)
+				tCur += int(cnt)
+			}
+			if tCur != nSeqs {
+				return nil, errors.New("cape: tok lane count mismatch")
+			}
+			if !reuseTok {
+				for l := 0; l < 4; l++ {
+					t, err := capeDeserializeHuff(sTok, &tp, 256, capeMaxBits)
+					if err != nil {
+						return nil, err
+					}
+					tokT[l] = t
+				}
+			}
+			if tp+8 > len(sTok) {
+				return nil, errors.New("cape: truncated tok lane streams")
+			}
+			var tlens [4]int
+			tsp := tp + 8
+			for l := 0; l < 4; l++ {
+				tlens[l] = int(binary.LittleEndian.Uint16(sTok[tp+l*2:]))
+				if tlens[l] > len(sTok)-tsp {
+					return nil, errors.New("cape: tok lane stream out of bounds")
+				}
+				tsp += tlens[l]
+			}
+			tsp = tp + 8
+			for l := 0; l < 4; l++ {
+				if err := capeDecodeHuffStream(sTok[tsp:tsp+tlens[l]], &tokT[l], tokBuf[tokLaneOff[l]:tokLaneOff[l]+tokLaneLen[l]]); err != nil {
+					return nil, err
+				}
+				tsp += tlens[l]
+			}
 		}
 
 		op := 0
@@ -2141,7 +2290,17 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 		}
 
 		for si := 0; si < nSeqs; si++ {
-			tok := tokBuf[si]
+			var tok byte
+			if btype == 3 {
+				l := outPos & 3
+				if tokLaneIdx[l] >= tokLaneLen[l] {
+					return nil, errors.New("cape: tok lane underrun")
+				}
+				tok = tokBuf[tokLaneOff[l]+tokLaneIdx[l]]
+				tokLaneIdx[l]++
+			} else {
+				tok = tokBuf[si]
+			}
 			ll := int(tok >> 5)
 			if ll == 7 {
 				ex, err := capeReadVarint(extSlice, &extP)
@@ -2196,7 +2355,9 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 				}
 				slot := offBuf[offCtxOff[oc]+offCtxIdx[oc]]
 				offCtxIdx[oc]++
-				if slot < 16 {
+				if slot == 63 {
+					off = rep[3]
+				} else if slot < 16 {
 					off = uint32(slot) + 1
 				} else {
 					s := int(slot) - 16
@@ -2219,7 +2380,7 @@ func capeDecodeFrame(dict, src []byte, rawLen int) ([]byte, error) {
 						off = base + al + 1
 					}
 				}
-				rep[2], rep[1], rep[0] = rep[1], rep[0], off
+				rep[3], rep[2], rep[1], rep[0] = rep[2], rep[1], rep[0], off
 			}
 
 			if off == 0 || uint64(off) > uint64(outPos)+uint64(len(dict)) || outPos+ml > blockEnd {
