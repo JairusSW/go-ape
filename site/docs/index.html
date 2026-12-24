@@ -197,7 +197,7 @@ func main() {
   <p>Use it just like <code>go build</code>. Your usual flags still work.</p>
   <div data-code="sh">go mod init example.com/hello
 go-ape build -o hello.com .</div>
-  <p>That gives you one 1.74 MiB file with five builds inside.</p>
+  <p>That gives you one small file with six native builds inside (Windows, macOS, and Linux — both <code>amd64</code> and <code>arm64</code>).</p>
   <h2>Run it anywhere</h2>
   <p>Copy <code>hello.com</code> to any of these and run it. It's the same file each time.</p>
   <div class="code" id="run"><header><span></span></header><pre></pre></div>
@@ -206,14 +206,14 @@ go-ape build -o hello.com .</div>
 
 <article id="p-platforms" data-t="Pick platforms" hidden>
   <h1>Pick platforms</h1>
-  <p class="lede">You get the usual five by default. Click to add or drop some, then copy the command.</p>
-  <div class="pick"><div class="bar"><span id="count" aria-live="polite"></span><button class="btn alt" data-set="default">usual five</button><button class="btn alt" data-set="all">all 28</button><button class="btn alt" data-set="nowin">all but Windows</button></div><div id="oses"></div><div class="code"><header><span>your command</span><button data-copy>copy</button></header><pre id="cmd" aria-live="polite"></pre></div></div>
+  <p class="lede">You get the usual six by default (Windows, macOS, and Linux on both <code>amd64</code> and <code>arm64</code>). Click to add or drop some, then copy the command.</p>
+  <div class="pick"><div class="bar"><span id="count" aria-live="polite"></span><button class="btn alt" data-set="default">usual six</button><button class="btn alt" data-set="all">all 28</button><button class="btn alt" data-set="nowin">all but Windows</button></div><div id="oses"></div><div class="code"><header><span>your command</span><button data-copy>copy</button></header><pre id="cmd" aria-live="polite"></pre></div></div>
   <h2>Windows x64 and ARM64</h2>
-  <p>You can pick <code>windows/amd64</code>, <code>windows/arm64</code>, or <b>both</b> in the same <code>.com</code> file — alongside as many Unix and BIOS targets as you want (all 28 fit in one file).</p>
+  <p>You can pick <code>windows/amd64</code>, <code>windows/arm64</code>, or <b>both</b> (the default) in the same <code>.com</code> file — alongside as many Unix and BIOS targets as you want (all 28 fit in one file).</p>
   <ul>
-    <li><b><code>windows/amd64</code> only (default):</b> runs natively on x64 and through Windows' Prism emulator on ARM64 PCs.</li>
+    <li><b>Both together (default):</b> x64 runs in-RAM with zero disk writes; on ARM64 Windows the loader detects ARM64, unpacks and caches the native <code>windows/arm64</code> build in <code>%LOCALAPPDATA%\go-ape</code>, and runs it natively.</li>
+    <li><b><code>windows/amd64</code> only:</b> runs natively on x64 and through Windows' Prism emulator on ARM64 PCs.</li>
     <li><b><code>windows/arm64</code> only:</b> uses the native ARM64 PE64 in-memory loader (zero disk writes).</li>
-    <li><b>Both together:</b> x64 runs in-RAM with zero disk writes; on ARM64 Windows the loader detects ARM64, unpacks and caches the native <code>windows/arm64</code> build in <code>%LOCALAPPDATA%\go-ape</code>, and runs it natively.</li>
   </ul>
   <h2>Leaving Windows out</h2>
   <p>If you don't need Windows, drop it. The file starts as a plain script instead, and launches a little faster on macOS and Linux.</p>
@@ -527,7 +527,7 @@ $('#want').innerHTML=[['Build for more platforms','platforms','--os all'],['Ship
 /* platform picker */
 const OS={Windows:['windows','amd64 arm64'],macOS:['darwin','arm64 amd64'],Linux:['linux','amd64 arm64 riscv64 386 arm ppc64le ppc64 s390x loong64'],FreeBSD:['freebsd','amd64 arm64 riscv64 386 arm'],OpenBSD:['openbsd','amd64 arm64 riscv64 386 arm'],NetBSD:['netbsd','amd64 arm64 386 arm'],'No OS':['','bios']};
 const KEYS=Object.values(OS).flatMap(([o,a])=>a.split(' ').map(x=>o?o+'/'+x:x));
-const SETS={default:['windows/amd64','darwin/arm64','darwin/amd64','linux/amd64','linux/arm64'],unix:['darwin/arm64','darwin/amd64','linux/amd64','linux/arm64'],all:KEYS,nowin:KEYS.filter(k=>!k.startsWith('windows'))};
+const SETS={default:['windows/amd64','windows/arm64','darwin/arm64','darwin/amd64','linux/amd64','linux/arm64'],unix:['darwin/arm64','darwin/amd64','linux/amd64','linux/arm64'],all:KEYS,nowin:KEYS.filter(k=>!k.startsWith('windows'))};
 let on=new Set(SETS.default);const same=a=>a.length==on.size&&a.every(x=>on.has(x));
 $('#oses').innerHTML=Object.entries(OS).map(([n,[o,a]])=>`<div class="os"><b>${n}</b><div>${a.split(' ').map(x=>`<button class="chip" data-k="${o?o+'/'+x:x}">${x}</button>`).join('')}</div></div>`).join('');
 const pick=()=>{$$('.chip').forEach(c=>c.setAttribute('aria-pressed',on.has(c.dataset.k)));const n=on.size,l=KEYS.filter(k=>on.has(k));$('#count').innerHTML=n?`<b style="font:700 20px var(--sans)">${n}</b> platform${n>1?'s':''}, one file`:'Pick at least one';

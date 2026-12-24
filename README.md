@@ -82,7 +82,7 @@ func main() {
 }
 ```
 
-Compile it once into a single `.com` binary that runs natively on Windows, macOS (`arm64` & `amd64`), and Linux (`amd64` & `arm64`):
+Compile it once into a single `.com` binary that runs natively on Windows (`amd64` & `arm64`), macOS (`arm64` & `amd64`), and Linux (`amd64` & `arm64`):
 
 ```sh
 go mod init example.com/hello
@@ -196,7 +196,7 @@ Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm
 
 | OS \ Arch | `amd64` | `arm64` | `riscv64` | `386` | `arm` | `ppc64le` | `ppc64` | `s390x` | `loong64` |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Windows** | ✓ (default)¹ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Windows** | ✓ (default)¹ | ✓ (default)¹ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | **macOS** | ✓ (default) | ✓ (default) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | **Linux** | ✓ (default) | ✓ (default) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | **FreeBSD** | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
@@ -204,7 +204,7 @@ Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm
 | **NetBSD** | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ |
 | **IBM PC BIOS** | ✗ | ✗ | ✗ | ✓² | ✗ | ✗ | ✗ | ✗ | ✗ |
 
-Default `go-ape build` includes `windows/amd64`, `darwin/{amd64,arm64}`, and `linux/{amd64,arm64}` (others are opt-in via `--os`, `--arch`, `--targets`, or `--bios`).  
+Default `go-ape build` includes `windows/{amd64,arm64}`, `darwin/{amd64,arm64}`, and `linux/{amd64,arm64}` (others are opt-in via `--os`, `--arch`, `--targets`, or `--bios`).  
 ¹ `windows/amd64` runs natively on x64 and via Prism on ARM64 Windows; include `windows/arm64` alone for native ARM64 in-RAM execution, or include both together to run natively on both x64 and ARM64 Windows.  
 ² 16-bit x86 real-mode MBR in sector 0 (`0x55AA`).
 

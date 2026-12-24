@@ -69,8 +69,8 @@ func main() {
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if len(res.Manifest.Entries) != 5 {
-		t.Fatalf("expected 5 targets, got %d", len(res.Manifest.Entries))
+	if len(res.Manifest.Entries) != 6 {
+		t.Fatalf("expected 6 targets, got %d", len(res.Manifest.Entries))
 	}
 	if _, err := ape.Verify(outPath); err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -182,9 +182,9 @@ func TestResolveTargetsOSAndArchSelectors(t *testing.T) {
 	if !sel.BIOS {
 		t.Fatal("expected BIOS=true")
 	}
-	// 1 windows (amd64) + 5 unix OSes * 2 arches = 11 targets
-	if len(sel.Targets) != 11 {
-		t.Fatalf("targets = %d (%v), want 11", len(sel.Targets), sel.Targets)
+	// 6 OSes * 2 arches (amd64 + arm64) = 12 targets
+	if len(sel.Targets) != 12 {
+		t.Fatalf("targets = %d (%v), want 12", len(sel.Targets), sel.Targets)
 	}
 
 	selAll, err := ResolveTargets("all", "amd64", "")

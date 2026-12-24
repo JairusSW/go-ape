@@ -43,11 +43,12 @@ type Selection struct {
 	BIOS    bool
 }
 
-// DefaultTargets returns the standard 5-platform APE matrix covering
-// Windows (x64 + ARM64 via Prism), Linux (x64 & ARM64), and macOS (Intel & Apple Silicon).
+// DefaultTargets returns the standard 6-platform APE matrix covering
+// Windows (x64 & ARM64), Linux (x64 & ARM64), and macOS (Intel & Apple Silicon).
 func DefaultTargets() []ape.Target {
 	return []ape.Target{
 		{OS: "windows", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"},
 		{OS: "linux", Arch: "amd64"},
 		{OS: "linux", Arch: "arm64"},
 		{OS: "darwin", Arch: "amd64"},
@@ -86,23 +87,9 @@ func ResolveTargets(osSpec, archSpec, targetsSpec string) (Selection, error) {
 	}
 
 	var sel Selection
-	hasAMD64 := containsString(arches, "amd64")
 	for _, osName := range oses {
 		if osName == "bios" {
 			sel.BIOS = true
-			continue
-		}
-		if osName == "windows" {
-			// A single PE32+ image is embedded at byte 0; prefer windows/amd64 when
-			// amd64 is selected (runs natively on x64 and via Prism on ARM64 Windows),
-			// or windows/arm64 when only arm64 is requested.
-			if hasAMD64 {
-				sel.Targets = append(sel.Targets, ape.Target{OS: "windows", Arch: "amd64"})
-			} else if containsString(arches, "arm64") {
-				sel.Targets = append(sel.Targets, ape.Target{OS: "windows", Arch: "arm64"})
-			} else {
-				return Selection{}, fmt.Errorf("windows requires amd64 or arm64 in --arch (got %s)", strings.Join(arches, ","))
-			}
 			continue
 		}
 		addedForOS := 0
@@ -125,7 +112,7 @@ func ResolveTargets(osSpec, archSpec, targetsSpec string) (Selection, error) {
 
 // ParseTargetList parses a comma-separated list of os/arch targets (or preset names).
 // Supported presets:
-//   - "default": windows/amd64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64
+//   - "default": windows/amd64, windows/arm64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64
 //   - "all":     default + freebsd/amd64, freebsd/arm64, openbsd/amd64, openbsd/arm64, netbsd/amd64, netbsd/arm64, linux/riscv64
 //   - "unix":    linux/amd64, linux/arm64, darwin/amd64, darwin/arm64
 func ParseTargetList(spec string) ([]ape.Target, error) {

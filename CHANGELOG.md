@@ -7,7 +7,8 @@ Notable user-facing changes to `go-ape` are recorded here.
 ### Added
 
 - **CAPE v3 codec & `3e` fast-loaders**: Go 1.20+ `gopclntab` delta + `pctab` de-interleaving (`GO_PCLN`), SSE2 x86-64 BCJ + NEON/SSE2 dictionary copy + bare-spec `GOAPE_NO_SIMD` fallback, O(1) Mach-O `__gopclntab` decode, and unified `capeFrameRanges` EXDiff chunking — smaller binaries and significantly faster startup across macOS, Linux, FreeBSD, and Windows.
-- **Native `windows/arm64` fast-loader + dual `windows/amd64` & `windows/arm64` in one `.com`**:
+- **Native `windows/arm64` fast-loader + dual `windows/amd64` & `windows/arm64` by default**:
+  - `windows/arm64` is now included in `DefaultTargets()` (6 flagship targets out of the box: `windows/{amd64,arm64}`, `darwin/{amd64,arm64}`, `linux/{amd64,arm64}`).
   - Ported `loader/loader_windows.c` to `aarch64-pc-windows-msvc` (CAPE, Zstd, and LZMA) for zero-disk-write in-RAM execution on Windows ARM64.
   - Including both `windows/amd64` and `windows/arm64` in the same `.com` runs `amd64` in-RAM on x64 and automatically detects ARM64 (`IsWow64Process2` → `0xAA64`) to unpack, cache, and run the native ARM64 executable.
 - **All 28 targets in a single `.com` (including Windows + BIOS)**: Automatic two-stage overflow stub keeps the `#z:` native-loader table and zero-fork fast-loader exec inline (`<1.5 KiB`) and stores the deferred POSIX shell body in `.go-ape/stub.sh` whenever >12 targets are packed alongside Windows.

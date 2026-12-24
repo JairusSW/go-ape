@@ -73,8 +73,8 @@ const (
 	None Compression = ape.CompressionNone
 )
 
-// DefaultTargets returns the standard 5-platform matrix:
-// windows/amd64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64.
+// DefaultTargets returns the standard 6-platform matrix:
+// windows/amd64, windows/arm64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64.
 func DefaultTargets() []Target {
 	return builder.DefaultTargets()
 }
