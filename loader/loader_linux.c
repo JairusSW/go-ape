@@ -424,6 +424,7 @@ struct zstd_frame_job {
     size_t         ex_out_off;
     size_t         ex_out_len;
     int            ex_fused;
+    size_t         wave_dict_end;
 #else
     uint8_t       *dctx_buf;
     size_t         dctx_buf_sz;
@@ -555,6 +556,26 @@ static int decompress_zstd_buf(
     nframes = (int)nf;
     if (sp != src_len) return -1;
 #elif defined(GOAPE_USE_CAPE)
+    if (exdiff && dict && dict_len > 0) {
+        size_t gneed = 0;
+        int gpr = goape_grlc_probe(src, src_len, &gneed);
+        if (gpr < 0) return -1;
+        if (gpr > 0) {
+            if (!g_cape_states || g_cape_states_cap < 1) {
+                size_t need1 = sizeof(struct goape_cape_state);
+                long m = sys6(SYS_mmap, 0, (long)need1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (!mmap_ok(m)) return -1;
+                g_cape_states = (struct goape_cape_state *)(uintptr_t)m;
+                g_cape_states_bytes = need1;
+                g_cape_states_cap = 1;
+            }
+            long gm = sys6(SYS_mmap, 0, (long)gneed, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (!mmap_ok(gm)) return -1;
+            int grc = goape_grlc_apply(&g_cape_states[0], &src, &src_len, (uint8_t *)(uintptr_t)dict, dict_len, (uint8_t *)(uintptr_t)gm, gneed);
+            sys2(SYS_munmap, gm, (long)gneed);
+            if (grc < 0) return -1;
+        }
+    }
     if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
     uint32_t nf = goape_rd32_le(src + 4);
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
@@ -575,11 +596,13 @@ static int decompress_zstd_buf(
         g_cape_states_cap = nf;
     }
     struct goape_cape_state *cape_states = g_cape_states;
+    int has_wave2 = 0;
     sp = data_off;
     for (uint32_t i = 0; i < nf; i++) {
         const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
         size_t cl = goape_rd32_le(ent + 0);
         size_t rl = goape_rd32_le(ent + 4);
+        uint32_t aux = goape_rd32_le(ent + 8);
         size_t cap = exdiff ? max_exdiff : out_len;
         if (cl > src_len - sp || rl > cap - dp || (rl > 0 && cl == 0)) {
             return -1;
@@ -596,9 +619,18 @@ static int decompress_zstd_buf(
         jobs[i].bcj_arm64 = bcj_arm64;
         jobs[i].exdiff = exdiff;
         jobs[i].cape_st = &cape_states[i];
-        jobs[i].ex_out_off = goape_rd32_le(ent + 8);
+        jobs[i].ex_out_off = aux;
         jobs[i].ex_out_len = 0;
         jobs[i].ex_fused = 0;
+        jobs[i].wave_dict_end = 0;
+        if (!exdiff && (aux & GOAPE_CAPE_WAVE_DICT_FLAG)) {
+            size_t wde = (size_t)(aux & ~GOAPE_CAPE_WAVE_DICT_FLAG);
+            if (wde > dp) return -1;
+            jobs[i].wave_dict_end = wde;
+            jobs[i].dict = out;
+            jobs[i].dict_len = wde;
+            has_wave2 = 1;
+        }
         jobs[i].written = 0;
         jobs[i].ok = 0;
         sp += cl;
@@ -607,6 +639,11 @@ static int decompress_zstd_buf(
     nframes = (int)nf;
     if (sp != src_len) {
         return -1;
+    }
+    if (has_wave2 && bcj_arm64) {
+        for (int i = 0; i < nframes; i++) {
+            if (jobs[i].wave_dict_end == 0) jobs[i].bcj_arm64 = 0;
+        }
     }
     if (exdiff && nframes > 0 && jobs[0].ex_out_off == 0) {
         int can_fuse = 1;
@@ -718,6 +755,53 @@ static int decompress_zstd_buf(
             zstd_frame_worker(&jobs[0]);
             return jobs[0].ok ? 0 : -1;
         }
+#ifdef GOAPE_USE_CAPE
+        if (has_wave2) {
+            int all_ok = 1;
+            for (int wave = 0; wave < 2 && all_ok; wave++) {
+                int wlist[MAX_ZSTD_THREADS];
+                int wn = 0;
+                for (int i = 0; i < nframes; i++) {
+                    if ((wave == 0 && jobs[i].wave_dict_end == 0) || (wave == 1 && jobs[i].wave_dict_end > 0)) {
+                        wlist[wn++] = i;
+                    }
+                }
+                if (wn == 0) continue;
+                int ctids[MAX_ZSTD_THREADS];
+                int spawned[MAX_ZSTD_THREADS];
+                for (int k = 1; k < wn; k++) {
+                    ctids[k] = 1;
+                    long tid = spawn_thread(zstd_frame_worker, &jobs[wlist[k]],
+                                            g_worker_stacks[k - 1] + sizeof(g_worker_stacks[0]), &ctids[k]);
+                    if (tid > 0) {
+                        spawned[k] = 1;
+                    } else {
+                        spawned[k] = 0;
+                        zstd_frame_worker(&jobs[wlist[k]]);
+                    }
+                }
+                zstd_frame_worker(&jobs[wlist[0]]);
+                if (!jobs[wlist[0]].ok) all_ok = 0;
+                for (int k = 1; k < wn; k++) {
+                    if (spawned[k]) {
+                        int v;
+                        while ((v = __atomic_load_n(&ctids[k], __ATOMIC_ACQUIRE)) != 0) {
+                            sys4(SYS_futex, (long)(uintptr_t)&ctids[k], FUTEX_WAIT, v, 0);
+                        }
+                    }
+                    if (!jobs[wlist[k]].ok) all_ok = 0;
+                }
+            }
+            if (all_ok && bcj_arm64) {
+                for (int i = 0; i < nframes; i++) {
+                    if (jobs[i].wave_dict_end == 0 && jobs[i].dst_len > 0) {
+                        goape_bcj_decode_at(jobs[i].dst, jobs[i].dst_len, jobs[i].dst_off);
+                    }
+                }
+            }
+            return all_ok ? 0 : -1;
+        }
+#endif
         int ctids[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
         for (int i = 1; i < nframes; i++) {
@@ -827,41 +911,38 @@ static uint8_t *decompress_zstd_rec(
     if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
         size_t gidx = goape_gopcln_find_magic((const uint8_t *)(uintptr_t)out, (size_t)e->raw);
         if (gidx != (size_t)-1) {
-            size_t pcl = goape_gopcln_pctab_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+            size_t sc_len = goape_gopcln_scratch_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
             uint8_t *sc = 0;
             long sc_map = -1;
 #ifdef GOAPE_USE_CAPE
-            if (pcl > 0 && g_cape_states && g_cape_states_bytes >= pcl) {
+            if (sc_len > 0 && g_cape_states && g_cape_states_bytes >= sc_len) {
                 sc = (uint8_t *)g_cape_states;
             }
 #endif
-            if (pcl > 0 && !sc) {
-                sc_map = sys6(SYS_mmap, 0, (long)pcl, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (sc_len > 0 && !sc) {
+                sc_map = sys6(SYS_mmap, 0, (long)sc_len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 if (mmap_ok(sc_map)) sc = (uint8_t *)(uintptr_t)sc_map;
             }
-            if (pcl > 0 && sc) {
-                struct linux_pctab_job pjob = { (uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, pcl };
+            if (sc_len > 0 && sc) {
+                goape_gopcln_decode_meta_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, sc_len);
+                struct linux_pctab_job pjob = { (uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, sc_len };
                 int ctid = 1;
                 long tid = spawn_thread(linux_pctab_worker, &pjob,
                                         g_worker_stacks[0] + sizeof(g_worker_stacks[0]), &ctid);
-                /* Overlap dict munmap + gopcln meta decode while pctab runs on worker thread! */
                 if (dict_map_len) {
                     sys2(SYS_munmap, dict_map, (long)dict_map_len);
                     dict_map_len = 0;
                 }
-                goape_gopcln_decode_meta_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
                 if (tid > 0) {
                     int v;
                     while ((v = __atomic_load_n(&ctid, __ATOMIC_ACQUIRE)) != 0) {
                         sys4(SYS_futex, (long)(uintptr_t)&ctid, FUTEX_WAIT, v, 0);
                     }
                 } else {
-                    goape_gopcln_decode_pctab_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, pcl);
+                    goape_gopcln_decode_pctab_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx, sc, sc_len);
                 }
-            } else {
-                goape_gopcln_decode_meta_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
             }
-            if (mmap_ok(sc_map)) sys2(SYS_munmap, sc_map, (long)pcl);
+            if (mmap_ok(sc_map)) sys2(SYS_munmap, sc_map, (long)sc_len);
         }
     }
     if (dict_map_len) sys2(SYS_munmap, dict_map, (long)dict_map_len);

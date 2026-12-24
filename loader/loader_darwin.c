@@ -802,6 +802,7 @@ struct zstd_frame_job {
     size_t         ex_out_off;
     size_t         ex_out_len;
     int            ex_fused;
+    size_t         wave_dict_end;
 #else
     uint8_t       *dctx_buf;
     size_t         dctx_buf_sz;
@@ -1007,13 +1008,13 @@ struct cape_work_pool {
     size_t                 out_len;
     int                    want_gopcln;
     uint32_t               done_mask;
+    uint32_t               w1_mask;
     uint32_t               all_mask;
     uint32_t               gopcln_mask;
     size_t                 gopcln_idx;
     int                    gopcln_ready;
     int                    predl_done;
-    int                    pctab_claimed;
-    int                    meta_claimed;
+    int                    gopcln_claimed;
     int                    pctab_done;
     int                    meta_done;
 };
@@ -1029,8 +1030,6 @@ static void try_inpool_gopcln(struct cape_work_pool *pool, struct goape_cape_sta
     uint32_t mask = pool->gopcln_mask;
     uint32_t done = __atomic_load_n(&pool->done_mask, __ATOMIC_ACQUIRE);
     if (mask == 0 || (done & mask) != mask) return;
-    /* Only run pctab inside the pool if other frames or pre_dlopen are STILL in flight!
-     * Otherwise exit immediately so pctab overlaps with in_place + fixups + mprotect(__TEXT). */
     int still_busy = ((done & pool->all_mask) != pool->all_mask) ||
                      !__atomic_load_n(&pool->predl_done, __ATOMIC_ACQUIRE);
     if (!still_busy) return;
@@ -1038,22 +1037,21 @@ static void try_inpool_gopcln(struct cape_work_pool *pool, struct goape_cape_sta
     size_t gidx = pool->gopcln_idx;
     if (gidx + 128 > pool->out_len || goape_rd32_le(pool->out_buf + gidx) != 0xfffffff1u) return;
 
-    if (__atomic_exchange_n(&pool->pctab_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
-        size_t pcl = goape_gopcln_pctab_len_at(pool->out_buf, pool->out_len, gidx);
-        if (pcl > 0) {
-            uint8_t *sc = (pcl <= sizeof(*st)) ? (uint8_t *)st : (uint8_t *)malloc(pcl);
+    if (__atomic_exchange_n(&pool->gopcln_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
+        size_t sc_len = goape_gopcln_scratch_len_at(pool->out_buf, pool->out_len, gidx);
+        if (sc_len > 0) {
+            uint8_t *sc = (sc_len <= sizeof(*st)) ? (uint8_t *)st : (uint8_t *)malloc(sc_len);
             if (sc) {
-                goape_gopcln_decode_pctab_at(pool->out_buf, pool->out_len, gidx, sc, pcl);
+                goape_gopcln_decode_meta_at(pool->out_buf, pool->out_len, gidx, sc, sc_len);
+                __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
+                goape_gopcln_decode_pctab_at(pool->out_buf, pool->out_len, gidx, sc, sc_len);
                 if (sc != (uint8_t *)st) free(sc);
                 __atomic_store_n(&pool->pctab_done, 1, __ATOMIC_RELEASE);
             }
         } else {
+            __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
             __atomic_store_n(&pool->pctab_done, 1, __ATOMIC_RELEASE);
         }
-    }
-    if (__atomic_exchange_n(&pool->meta_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
-        goape_gopcln_decode_meta_at(pool->out_buf, pool->out_len, gidx);
-        __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
     }
 }
 
@@ -1063,6 +1061,12 @@ static void *cape_pool_worker(void *arg) {
     for (;;) {
         int idx = __atomic_fetch_add(&pool->next_idx, 1, __ATOMIC_RELAXED);
         if (idx >= pool->nframes) break;
+        if (pool->jobs[idx].wave_dict_end > 0) {
+            uint32_t w1m = pool->w1_mask;
+            while ((__atomic_load_n(&pool->done_mask, __ATOMIC_ACQUIRE) & w1m) != w1m) {
+                sched_yield();
+            }
+        }
         pool->jobs[idx].cape_st = wa->st;
         zstd_frame_worker(&pool->jobs[idx]);
         if (pool->jobs[idx].ok && idx < 32) {
@@ -1087,6 +1091,11 @@ static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape
     pool.out_len = out_len;
     pool.want_gopcln = want_gopcln;
     pool.all_mask = (nframes >= 32) ? 0xFFFFFFFFu : ((1u << (unsigned)nframes) - 1u);
+    uint32_t w1m = 0;
+    for (int i = 0; i < nframes && i < 32; i++) {
+        if (jobs[i].wave_dict_end == 0) w1m |= (1u << (unsigned)i);
+    }
+    pool.w1_mask = w1m;
     pool.predl_done = overlap_dlopen ? 0 : 1;
     struct cape_worker_arg wargs[MAX_CAPE_WORKERS];
     for (int i = 0; i < nworkers; i++) {
@@ -1201,6 +1210,25 @@ static int decompress_zstd_buf(
     nframes = (int)nf;
     if (sp != src_len) return -1;
 #elif defined(GOAPE_USE_CAPE)
+    if (exdiff && dict && dict_len > 0) {
+        size_t gneed = 0;
+        int gpr = goape_grlc_probe(src, src_len, &gneed);
+        if (gpr < 0) return -1;
+        if (gpr > 0) {
+            if (!g_cape_states || g_cape_states_bytes < sizeof(struct goape_cape_state)) {
+                release_cape_states();
+                void *m = mmap(NULL, sizeof(struct goape_cape_state), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (m == MAP_FAILED) return -1;
+                g_cape_states = (struct goape_cape_state *)m;
+                g_cape_states_bytes = sizeof(struct goape_cape_state);
+            }
+            uint8_t *gsc = (uint8_t *)malloc(gneed);
+            if (!gsc) return -1;
+            int grc = goape_grlc_apply(&g_cape_states[0], &src, &src_len, (uint8_t *)(uintptr_t)dict, dict_len, gsc, gneed);
+            free(gsc);
+            if (grc < 0) return -1;
+        }
+    }
     if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
     uint32_t nf = goape_rd32_le(src + 4);
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
@@ -1219,11 +1247,13 @@ static int decompress_zstd_buf(
         g_cape_states_bytes = need;
     }
     struct goape_cape_state *cape_states = g_cape_states;
+    int has_wave2 = 0;
     sp = data_off;
     for (uint32_t i = 0; i < nf; i++) {
         const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
         size_t cl = goape_rd32_le(ent + 0);
         size_t rl = goape_rd32_le(ent + 4);
+        uint32_t aux = goape_rd32_le(ent + 8);
         size_t cap = exdiff ? max_exdiff : out_len;
         if (cl > src_len - sp || rl > cap - dp || (rl > 0 && cl == 0)) {
             return -1;
@@ -1240,9 +1270,18 @@ static int decompress_zstd_buf(
         jobs[i].bcj_arm64 = bcj_kind;
         jobs[i].exdiff = exdiff;
         jobs[i].cape_st = NULL;
-        jobs[i].ex_out_off = goape_rd32_le(ent + 8);
+        jobs[i].ex_out_off = aux;
         jobs[i].ex_out_len = 0;
         jobs[i].ex_fused = 0;
+        jobs[i].wave_dict_end = 0;
+        if (!exdiff && (aux & GOAPE_CAPE_WAVE_DICT_FLAG)) {
+            size_t wde = (size_t)(aux & ~GOAPE_CAPE_WAVE_DICT_FLAG);
+            if (wde > dp) return -1;
+            jobs[i].wave_dict_end = wde;
+            jobs[i].dict = out;
+            jobs[i].dict_len = wde;
+            has_wave2 = 1;
+        }
         jobs[i].written = 0;
         jobs[i].ok = 0;
         sp += cl;
@@ -1251,6 +1290,11 @@ static int decompress_zstd_buf(
     nframes = (int)nf;
     if (sp != src_len) {
         return -1;
+    }
+    if (has_wave2 && bcj_kind != GOAPE_BCJ_NONE) {
+        for (int i = 0; i < nframes; i++) {
+            if (jobs[i].wave_dict_end == 0) jobs[i].bcj_arm64 = GOAPE_BCJ_NONE;
+        }
     }
     if (exdiff && nframes > 0 && jobs[0].ex_out_off == 0) {
         int can_fuse = 1;
@@ -1365,6 +1409,13 @@ static int decompress_zstd_buf(
         int all_ok = 1;
         for (int i = 0; i < nframes; i++) {
             if (!jobs[i].ok) all_ok = 0;
+        }
+        if (all_ok && has_wave2 && bcj_kind != GOAPE_BCJ_NONE) {
+            for (int i = 0; i < nframes; i++) {
+                if (jobs[i].wave_dict_end == 0 && jobs[i].dst_len > 0) {
+                    goape_bcj_decode_isa_at(jobs[i].dst, jobs[i].dst_len, jobs[i].dst_off, bcj_kind);
+                }
+            }
         }
         return all_ok ? 0 : -1;
 #else
@@ -1503,26 +1554,31 @@ static uint8_t *decompress_zstd_rec(
                 gidx = goape_gopcln_find_magic((const uint8_t *)out, (size_t)e->raw);
             }
             if (gidx != (size_t)-1) {
-                if (!g_gopcln_pctab_done) {
+                size_t sc_len = goape_gopcln_scratch_len_at((const uint8_t *)out, (size_t)e->raw, gidx);
+                uint8_t *sc = NULL;
+                int sc_alloc = 0;
+#ifdef GOAPE_USE_CAPE
+                if (sc_len > 0 && g_cape_states && g_cape_states_bytes >= sc_len) {
+                    sc = (uint8_t *)g_cape_states;
+                }
+#endif
+                if (sc_len > 0 && !sc) {
+                    sc = (uint8_t *)malloc(sc_len);
+                    sc_alloc = 1;
+                }
+                if (!g_gopcln_meta_done && sc && sc_len > 0) {
+                    goape_gopcln_decode_meta_at((uint8_t *)out, (size_t)e->raw, gidx, sc, sc_len);
+                    g_gopcln_meta_done = 1;
+                }
+                if (!g_gopcln_pctab_done && sc && sc_len > 0) {
                     size_t pc_start = 0;
                     size_t pcl = goape_gopcln_pctab_range_at((const uint8_t *)out, (size_t)e->raw, gidx, &pc_start);
-                    uint8_t *sc = NULL;
-                    int sc_alloc = 0;
-#ifdef GOAPE_USE_CAPE
-                    if (pcl > 0 && g_cape_states && g_cape_states_bytes >= pcl) {
-                        sc = (uint8_t *)g_cape_states;
-                    }
-#endif
-                    if (pcl > 0 && !sc) {
-                        sc = (uint8_t *)malloc(pcl);
-                        sc_alloc = 1;
-                    }
-                    if (pcl > 0 && sc) {
+                    if (pcl > 0) {
                         g_pctab_job.buf = (uint8_t *)out;
                         g_pctab_job.len = (size_t)e->raw;
                         g_pctab_job.gidx = gidx;
                         g_pctab_job.scratch = sc;
-                        g_pctab_job.scratch_len = pcl;
+                        g_pctab_job.scratch_len = sc_len;
                         g_pctab_job.scratch_alloc = sc_alloc;
                         pthread_attr_t pattr;
                         int has_pattr = (pthread_attr_init(&pattr) == 0);
@@ -1534,16 +1590,14 @@ static uint8_t *decompress_zstd_rec(
                             g_pctab_active = 1;
                             g_pctab_range_start = pc_start;
                             g_pctab_range_end = pc_start + pcl;
+                            sc_alloc = 0;
                         } else {
-                            goape_gopcln_decode_pctab_at((uint8_t *)out, (size_t)e->raw, gidx, sc, pcl);
-                            if (sc_alloc) free(sc);
+                            goape_gopcln_decode_pctab_at((uint8_t *)out, (size_t)e->raw, gidx, sc, sc_len);
                         }
                         if (has_pattr) pthread_attr_destroy(&pattr);
                     }
                 }
-                if (!g_gopcln_meta_done) {
-                    goape_gopcln_decode_meta_at((uint8_t *)out, (size_t)e->raw, gidx);
-                }
+                if (sc_alloc && sc) free(sc);
             }
         }
         g_last_decomp_cap = alloc_sz;

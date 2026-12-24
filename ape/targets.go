@@ -5,8 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) 2026 Jairus Tanaka <me@jairus.dev>
 
-// Package builder compiles Go and TinyGo packages for multiple OS/Arch targets
-// in parallel and packs them into a single Actually Portable Executable (APE).
+// Package ape validates supported OS/Arch targets for go-ape's APE container format.
 package ape
 
 import "fmt"

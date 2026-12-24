@@ -316,7 +316,7 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	}
 
 	// 4. Zero-fork fast path: resolve self path ($s) & cache dir ($c) and immediately exec
-	// the shared native fast-loader ($L = $c/.go-ape-ldr-1) without even forking `uname`.
+	// the shared native fast-loader ($L = $c/.go-ape-ldr-4a) without even forking `uname`.
 	// Omitted for pure gzip builds so cold gzip binaries never hit exec-then-125 when a
 	// shared loader is already installed on the host.
 	b.WriteString("s=$0;case $s in */*);;*)s=$(command -v -- \"$s\" 2>/dev/null)||s=./$s;;esac\n")

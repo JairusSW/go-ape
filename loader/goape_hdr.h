@@ -51,9 +51,13 @@
 #define GOAPE_GLZM_HDR_SIZE 8
 #define GOAPE_GLZM_ENT_SIZE 12
 
-#define GOAPE_CAPE_MAGIC    0x45504143u
-#define GOAPE_CAPE_HDR_SIZE 8
-#define GOAPE_CAPE_ENT_SIZE 12
+#define GOAPE_CAPE_MAGIC          0x45504143u
+#define GOAPE_CAPE_HDR_SIZE       8
+#define GOAPE_CAPE_ENT_SIZE       12
+#define GOAPE_CAPE_WAVE_DICT_FLAG 0x80000000u
+
+#define GOAPE_GRLC_MAGIC          0x434C5247u
+#define GOAPE_GRLC_HDR_SIZE       24u
 
 #define GOAPE_DICT_RAW          0
 #define GOAPE_DICT_ZSTD         1
@@ -952,20 +956,44 @@ static inline size_t goape_gopcln_pctab_len_at(const uint8_t *b, size_t n, size_
     return goape_gopcln_pctab_range_at(b, n, idx, 0);
 }
 
-/* Decode ftab, _func, pcdata[], funcdata[], and cutab (100% disjoint from pctab). */
-static inline void goape_gopcln_decode_meta_at(uint8_t *b, size_t n, size_t idx) {
-    if (idx == (size_t)-1 || idx + 128 > n) return;
-    uint64_t nfunc      = (uint64_t)goape_rd32_le(b + idx + 8)  | ((uint64_t)goape_rd32_le(b + idx + 12) << 32);
-    uint64_t cu_off     = (uint64_t)goape_rd32_le(b + idx + 40) | ((uint64_t)goape_rd32_le(b + idx + 44) << 32);
-    uint64_t filetab_off= (uint64_t)goape_rd32_le(b + idx + 48) | ((uint64_t)goape_rd32_le(b + idx + 52) << 32);
-    uint64_t pcln_off   = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+/* Compute scratch buffer size needed for CAPE v4 gopclntab decode:
+ * max(func_reg_len, 2 * pc_len). Safe before ftab delta decode! */
+static inline size_t goape_gopcln_scratch_len_at(const uint8_t *b, size_t n, size_t idx) {
+    if (idx == (size_t)-1 || idx + 128 > n) return 0;
+    size_t pc_len = goape_gopcln_pctab_len_at(b, n, idx);
+    size_t need = pc_len * 2u;
+    uint64_t nfunc    = (uint64_t)goape_rd32_le(b + idx + 8)  | ((uint64_t)goape_rd32_le(b + idx + 12) << 32);
+    uint64_t pcln_off = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+    if (nfunc > 0 && nfunc <= 500000 && pcln_off <= (uint64_t)(n - idx)) {
+        uint64_t ftab_start = (uint64_t)idx + pcln_off;
+        if (ftab_start + (nfunc + 1) * 8 <= (uint64_t)n) {
+            uint32_t f0 = goape_rd32_le(b + ftab_start + 4);
+            uint32_t flast = f0;
+            for (uint64_t i = 1; i < nfunc; i++) {
+                flast += goape_rd32_le(b + ftab_start + i * 8 + 4);
+            }
+            if (flast >= f0 && ftab_start + (uint64_t)flast + 44 <= (uint64_t)n) {
+                size_t reg_len = (size_t)(flast - f0) + 44u;
+                if (reg_len > need) need = reg_len;
+            }
+        }
+    }
+    return need;
+}
+
+/* CAPE v4: Decode ftab + un-columnarize _func fixed fields + reverse pcdata[]/funcdata[] deltas. */
+static inline void goape_gopcln_decode_meta_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
+    if (idx == (size_t)-1 || idx + 128 > n || !scratch) return;
+    uint64_t nfunc    = (uint64_t)goape_rd32_le(b + idx + 8)  | ((uint64_t)goape_rd32_le(b + idx + 12) << 32);
+    uint64_t pcln_off = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
     if (nfunc == 0 || nfunc > 500000 || pcln_off > (uint64_t)(n - idx)) return;
     uint64_t ftab_start = (uint64_t)idx + pcln_off;
     if (ftab_start + (nfunc + 1) * 8 > (uint64_t)n) return;
 
-    /* 4. Reverse ftab delta forward */
+    /* 3. Reverse ftab delta forward */
     uint32_t prev_e = goape_rd32_le(b + ftab_start);
     uint32_t prev_f = goape_rd32_le(b + ftab_start + 4);
+    uint32_t f0 = prev_f;
     for (uint64_t i = 1; i < nfunc; i++) {
         uint8_t *p = b + ftab_start + i * 8;
         prev_e += goape_rd32_le(p);
@@ -974,126 +1002,184 @@ static inline void goape_gopcln_decode_meta_at(uint8_t *b, size_t n, size_t idx)
         goape_wr32_le(p + 4, prev_f);
     }
 
-    /* 3. Reverse _func + pcdata[] + funcdata[] delta */
+    /* 2. Un-columnarize _func fixed fields + reverse pcdata[]/funcdata[] deltas */
+    uint64_t reg_start = ftab_start + (uint64_t)f0;
+    uint64_t reg_end = ftab_start + (uint64_t)prev_f + 44u;
+    if (reg_end > (uint64_t)n || reg_end < reg_start + nfunc * 44u) return;
+    size_t reg_len = (size_t)(reg_end - reg_start);
+    if (scratch_len < reg_len) return;
+    __builtin_memcpy(scratch, b + reg_start, reg_len);
+
     uint32_t prev_fields[6] = {0, 0, 0, 0, 0, 0};
-    static const uint32_t f_offs[6] = {0, 4, 16, 20, 24, 32};
+    static const int8_t mono[11] = {0, 1, -1, -1, 2, 3, 4, -1, 5, -1, -1};
     uint32_t prev_pc[16];
     uint32_t prev_fd[16];
     for (int k = 0; k < 16; k++) { prev_pc[k] = 0; prev_fd[k] = 0; }
+
+    size_t rest_pos = (size_t)(nfunc * 44u);
     for (uint64_t i = 0; i < nfunc; i++) {
         uint32_t f = goape_rd32_le(b + ftab_start + i * 8 + 4);
         uint64_t fo = ftab_start + (uint64_t)f;
-        if (fo + 44 > (uint64_t)n) continue;
+        for (uint64_t k = 0; k < 11; k++) {
+            uint32_t v = goape_rd32_le(scratch + (size_t)(k * nfunc * 4u + i * 4u));
+            int8_t m = mono[k];
+            if (m >= 0 && v != 0) {
+                v = goape_gopcln_add_nz(v, prev_fields[m]);
+                prev_fields[m] = v;
+            }
+            goape_wr32_le(b + fo + k * 4u, v);
+        }
         uint32_t npcdata = goape_rd32_le(b + fo + 28);
         uint32_t nfuncdata = (uint32_t)b[fo + 43];
-        for (int k = 0; k < 6; k++) {
-            uint8_t *p = b + fo + f_offs[k];
-            uint32_t d = goape_rd32_le(p);
-            if (d != 0) {
-                uint32_t v = goape_gopcln_add_nz(d, prev_fields[k]);
-                goape_wr32_le(p, v);
-                prev_fields[k] = v;
-            }
-        }
-        if (npcdata <= 16 && fo + 44 + (uint64_t)npcdata * 4 <= (uint64_t)n) {
-            for (uint32_t k = 0; k < npcdata; k++) {
-                uint8_t *p = b + fo + 44 + (uint64_t)k * 4;
-                uint32_t d = goape_rd32_le(p);
-                if (d != 0) {
-                    uint32_t v = goape_gopcln_add_nz(d, prev_pc[k]);
-                    goape_wr32_le(p, v);
-                    prev_pc[k] = v;
-                }
-            }
-            uint64_t fd_base = fo + 44 + (uint64_t)npcdata * 4;
-            if (nfuncdata <= 16 && fd_base + (uint64_t)nfuncdata * 4 <= (uint64_t)n) {
-                for (uint32_t k = 0; k < nfuncdata; k++) {
-                    uint8_t *p = b + fd_base + (uint64_t)k * 4;
+        uint64_t next_off = (i + 1 < nfunc)
+            ? (ftab_start + (uint64_t)goape_rd32_le(b + ftab_start + (i + 1) * 8 + 4))
+            : (fo + 44u);
+        if (next_off > fo + 44u) {
+            size_t tlen = (size_t)(next_off - (fo + 44u));
+            if (rest_pos + tlen > reg_len) return;
+            __builtin_memcpy(b + fo + 44u, scratch + rest_pos, tlen);
+            rest_pos += tlen;
+            if (npcdata <= 16 && (uint64_t)npcdata * 4u <= (uint64_t)tlen) {
+                for (uint32_t k = 0; k < npcdata; k++) {
+                    uint8_t *p = b + fo + 44u + (uint64_t)k * 4u;
                     uint32_t d = goape_rd32_le(p);
                     if (d != 0) {
-                        uint32_t v = goape_gopcln_add_nz(d, prev_fd[k]);
+                        uint32_t v = goape_gopcln_add_nz(d, prev_pc[k]);
                         goape_wr32_le(p, v);
-                        prev_fd[k] = v;
+                        prev_pc[k] = v;
+                    }
+                }
+                uint64_t fd_base = fo + 44u + (uint64_t)npcdata * 4u;
+                if (nfuncdata <= 16 && fd_base + (uint64_t)nfuncdata * 4u <= next_off) {
+                    for (uint32_t k = 0; k < nfuncdata; k++) {
+                        uint8_t *p = b + fd_base + (uint64_t)k * 4u;
+                        uint32_t d = goape_rd32_le(p);
+                        if (d != 0) {
+                            uint32_t v = goape_gopcln_add_nz(d, prev_fd[k]);
+                            goape_wr32_le(p, v);
+                            prev_fd[k] = v;
+                        }
                     }
                 }
             }
         }
     }
+}
 
-    /* 2. Reverse cutab delta */
-    if (cu_off < filetab_off && filetab_off <= (uint64_t)(n - idx) && (((filetab_off - cu_off) & 3) == 0)) {
-        uint64_t cu_start = (uint64_t)idx + cu_off;
-        uint64_t cu_end = (uint64_t)idx + filetab_off;
-        uint32_t prev_cu = 0;
-        for (uint64_t p = cu_start; p < cu_end; p += 4) {
-            uint32_t d = goape_rd32_le(b + p);
-            if (d != 0) {
-                uint32_t v = goape_gopcln_add_nz(d, prev_cu);
-                goape_wr32_le(b + p, v);
-                prev_cu = v;
+/* CAPE v4: Re-interleave kind-split pctab (requires meta decoded first; needs scratch_len >= 2*pc_len). */
+static inline void goape_gopcln_decode_pctab_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
+    if (idx == (size_t)-1 || idx + 128 > n || !scratch) return;
+    uint64_t nfunc     = (uint64_t)goape_rd32_le(b + idx + 8)  | ((uint64_t)goape_rd32_le(b + idx + 12) << 32);
+    uint64_t pctab_off = (uint64_t)goape_rd32_le(b + idx + 56) | ((uint64_t)goape_rd32_le(b + idx + 60) << 32);
+    uint64_t pcln_off  = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
+    if (nfunc == 0 || nfunc > 500000 || pctab_off >= pcln_off || pcln_off > (uint64_t)(n - idx)) return;
+    uint64_t ftab_start = (uint64_t)idx + pcln_off;
+    if (ftab_start + (nfunc + 1) * 8 > (uint64_t)n) return;
+    size_t pc_len = (size_t)(pcln_off - pctab_off);
+    if (scratch_len < pc_len * 2u) return;
+
+    uint8_t *pc = b + idx + pctab_off;
+    uint8_t *tmp_pc = scratch;
+    uint8_t *kind_at = scratch + pc_len;
+    __builtin_memcpy(tmp_pc, pc, pc_len);
+    __builtin_memset(kind_at, 0, pc_len);
+
+    for (uint64_t i = 0; i < nfunc; i++) {
+        uint32_t f = goape_rd32_le(b + ftab_start + i * 8 + 4);
+        uint64_t fo = ftab_start + (uint64_t)f;
+        if (fo + 44u > (uint64_t)n) continue;
+        uint32_t o1 = goape_rd32_le(b + fo + 16);
+        uint32_t o2 = goape_rd32_le(b + fo + 20);
+        uint32_t o3 = goape_rd32_le(b + fo + 24);
+        if (o1 > 0 && (size_t)o1 < pc_len && (kind_at[o1] == 0 || 1u < kind_at[o1])) kind_at[o1] = 1u;
+        if (o2 > 0 && (size_t)o2 < pc_len && (kind_at[o2] == 0 || 2u < kind_at[o2])) kind_at[o2] = 2u;
+        if (o3 > 0 && (size_t)o3 < pc_len && (kind_at[o3] == 0 || 3u < kind_at[o3])) kind_at[o3] = 3u;
+        uint32_t npc = goape_rd32_le(b + fo + 28);
+        if (npc <= 16 && fo + 44u + (uint64_t)npc * 4u <= (uint64_t)n) {
+            for (uint32_t k = 0; k < npc; k++) {
+                uint32_t o4 = goape_rd32_le(b + fo + 44u + (uint64_t)k * 4u);
+                if (o4 > 0 && (size_t)o4 < pc_len && (kind_at[o4] == 0 || 4u < kind_at[o4])) kind_at[o4] = 4u;
             }
         }
     }
-}
 
-/* Re-interleave pctab with branchless 1-byte varint fast path (100% disjoint from meta). */
-static inline void goape_gopcln_decode_pctab_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
-    if (idx == (size_t)-1 || idx + 128 > n || !scratch) return;
-    uint64_t pctab_off = (uint64_t)goape_rd32_le(b + idx + 56) | ((uint64_t)goape_rd32_le(b + idx + 60) << 32);
-    uint64_t pcln_off  = (uint64_t)goape_rd32_le(b + idx + 64) | ((uint64_t)goape_rd32_le(b + idx + 68) << 32);
-    if (pctab_off >= pcln_off || pcln_off > (uint64_t)(n - idx)) return;
-    size_t pc_len = (size_t)(pcln_off - pctab_off);
-    if (scratch_len < pc_len) return;
+    size_t kind_cnt[5] = {0, 0, 0, 0, 0};
+    for (size_t i = 0; i < pc_len; i++) {
+        uint8_t k = kind_at[i];
+        if (k != 0) kind_cnt[k]++;
+    }
 
-    uint8_t *pc = b + idx + pctab_off;
-    size_t ui = 0, pi = pc_len, oi = 0;
-    while (ui + 1 < pi) {
-        uint8_t x = pc[ui];
-        uint8_t y = pc[pi - 1];
-        if (__builtin_expect((x | y) < 0x80u, 1)) {
-            ui++;
-            scratch[oi] = x;
-            scratch[oi + 1] = y;
-            size_t nz = (x != 0);
-            oi += 1u + nz;
-            pi -= nz;
-            continue;
+    size_t uv_pos[5] = {0, 0, 0, 0, 0};
+    size_t pd_pos[5] = {0, 0, 0, 0, 0};
+    size_t pd_cnt[5] = {0, 0, 0, 0, 0};
+    size_t cur = 0;
+    for (int k = 1; k <= 4; k++) {
+        uv_pos[k] = cur;
+        for (size_t s = 0; s < kind_cnt[k]; s++) {
+            int first = 1;
+            while (cur < pc_len) {
+                uint64_t v = 0;
+                unsigned sh = 0;
+                while (cur < pc_len) {
+                    uint8_t x = tmp_pc[cur++];
+                    if (sh < 64) v |= (uint64_t)(x & 0x7Fu) << sh;
+                    if (x < 0x80u) break;
+                    sh += 7;
+                }
+                if (v == 0 && !first) break;
+                first = 0;
+                pd_cnt[k]++;
+            }
         }
-        ui++;
-        scratch[oi++] = x;
-        uint64_t v = (uint64_t)(x & 0x7Fu);
-        if (x >= 0x80u) {
-            unsigned sh = 7;
-            while (ui < pi) {
-                x = pc[ui++];
-                scratch[oi++] = x;
+    }
+    for (int k = 1; k <= 4; k++) {
+        pd_pos[k] = cur;
+        for (size_t p = 0; p < pd_cnt[k]; p++) {
+            while (cur < pc_len) {
+                uint8_t x = tmp_pc[cur++];
+                if (x < 0x80u) break;
+            }
+        }
+    }
+    size_t unref_pos = cur;
+
+    for (size_t off = 0; off < pc_len; off++) {
+        uint8_t k = kind_at[off] & 0x7Fu;
+        if (k == 0) continue;
+        size_t oi = off;
+        int first = 1;
+        while (oi < pc_len) {
+            uint64_t v = 0;
+            unsigned sh = 0;
+            while (uv_pos[k] < pc_len && oi < pc_len) {
+                uint8_t x = tmp_pc[uv_pos[k]++];
+                pc[oi] = x;
+                kind_at[oi] |= 0x80u;
+                oi++;
                 if (sh < 64) v |= (uint64_t)(x & 0x7Fu) << sh;
                 if (x < 0x80u) break;
                 sh += 7;
             }
-        }
-        if (v == 0) continue;
-        while (pi > ui) {
-            y = pc[--pi];
-            scratch[oi++] = y;
-            if (y < 0x80u) break;
+            if (v == 0 && !first) break;
+            first = 0;
+            while (pd_pos[k] < pc_len && oi < pc_len) {
+                uint8_t x = tmp_pc[pd_pos[k]++];
+                pc[oi] = x;
+                kind_at[oi] |= 0x80u;
+                oi++;
+                if (x < 0x80u) break;
+            }
         }
     }
-    if (ui < pi) {
-        scratch[oi++] = pc[ui++];
-    }
-    if (oi == pc_len) {
-        typedef uint64_t __attribute__((aligned(1))) goape_pcln_u64_ua;
-        size_t i = 0;
-        for (; i + 8 <= pc_len; i += 8) {
-            *(goape_pcln_u64_ua *)(pc + i) = *(const goape_pcln_u64_ua *)(scratch + i);
+    for (size_t i = 0; i < pc_len; i++) {
+        if ((kind_at[i] & 0x80u) == 0 && unref_pos < pc_len) {
+            pc[i] = tmp_pc[unref_pos++];
         }
-        for (; i < pc_len; i++) pc[i] = scratch[i];
     }
 }
 
 static inline void goape_gopcln_decode_at(uint8_t *b, size_t n, size_t idx, uint8_t *scratch, size_t scratch_len) {
-    goape_gopcln_decode_meta_at(b, n, idx);
+    goape_gopcln_decode_meta_at(b, n, idx, scratch, scratch_len);
     goape_gopcln_decode_pctab_at(b, n, idx, scratch, scratch_len);
 }
 

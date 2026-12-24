@@ -1112,4 +1112,143 @@ static int goape_cape_decode_frame(
     return 0;
 }
 
+/* --- CAPE v4 GRLC (Go Symbol Relocation) prefix decoder --- */
+static inline int goape_grlc_probe(const uint8_t *src, size_t src_len, size_t *out_scratch_need) {
+    if (src_len < 24u || goape_rd32_le(src) != 0x434C5247u) return 0;
+    uint32_t flags = goape_rd32_le(src + 4);
+    uint32_t n_ent = goape_rd32_le(src + 16);
+    uint32_t plen  = goape_rd32_le(src + 20);
+    if (flags > 1u || n_ent == 0 || n_ent > 500000u || (uint64_t)24u + plen > (uint64_t)src_len) return -1;
+    if (plen < 20u || goape_rd32_le(src + 24) != 0x45504143u) return -1;
+    uint32_t nf = goape_rd32_le(src + 28);
+    if (nf != 1u) return -1;
+    uint32_t rl = goape_rd32_le(src + 36);
+    if (rl > (16u << 20)) return -1;
+    size_t ht_sz = 256u;
+    while (ht_sz < (size_t)n_ent * 2u) ht_sz <<= 1;
+    /* scratch layout: [rawStream (rl rounded to 8)] [bases (n_ent*4)] [ht_keys (ht_sz*4)] [ht_vals (ht_sz*4)] */
+    size_t rl_al = ((size_t)rl + 7u) & ~(size_t)7u;
+    if (out_scratch_need) *out_scratch_need = rl_al + (size_t)n_ent * 4u + ht_sz * 8u;
+    return 1;
+}
+
+static inline int goape_grlc_apply(
+    struct goape_cape_state *st,
+    const uint8_t **src_p, size_t *src_len_p,
+    uint8_t *dict, size_t dict_len,
+    uint8_t *scratch, size_t scratch_cap
+) {
+    const uint8_t *src = *src_p;
+    size_t src_len = *src_len_p;
+    size_t need = 0;
+    int pr = goape_grlc_probe(src, src_len, &need);
+    if (pr <= 0) return pr;
+    if (!scratch || scratch_cap < need || !dict) return -1;
+
+    uint32_t flags      = goape_rd32_le(src + 4);
+    uint32_t scan_start = goape_rd32_le(src + 8);
+    uint32_t scan_end   = goape_rd32_le(src + 12);
+    uint32_t n_ent      = goape_rd32_le(src + 16);
+    uint32_t plen       = goape_rd32_le(src + 20);
+    uint32_t cl         = goape_rd32_le(src + 32);
+    uint32_t rl         = goape_rd32_le(src + 36);
+    if ((uint64_t)20u + cl != (uint64_t)plen) return -1;
+
+    size_t rl_al = ((size_t)rl + 7u) & ~(size_t)7u;
+    uint8_t *raw = scratch;
+    if (rl > 0 && goape_cape_decode_frame(st, 0, 0, raw, rl, src + 24 + 20, cl) != 0) return -1;
+
+    size_t ht_sz = 256u;
+    while (ht_sz < (size_t)n_ent * 2u) ht_sz <<= 1;
+    uint32_t ht_mask = (uint32_t)(ht_sz - 1u);
+    uint32_t *bases   = (uint32_t *)(void *)(scratch + rl_al);
+    uint32_t *ht_keys = bases + n_ent;
+    uint32_t *ht_vals = ht_keys + ht_sz;
+    __builtin_memset(ht_keys, 0xFF, ht_sz * 4u);
+
+    size_t pos = 0;
+    uint32_t prev_base = 0;
+    for (uint32_t i = 0; i < n_ent; i++) {
+        uint64_t d = 0;
+        unsigned sh = 0;
+        while (pos < rl) {
+            uint8_t x = raw[pos++];
+            if (sh < 64) d |= (uint64_t)(x & 0x7Fu) << sh;
+            if (x < 0x80u) break;
+            sh += 7;
+        }
+        prev_base += (uint32_t)d;
+        bases[i] = prev_base;
+    }
+    int32_t prev_shift = 0;
+    for (uint32_t i = 0; i < n_ent; i++) {
+        uint64_t zz = 0;
+        unsigned sh = 0;
+        while (pos < rl) {
+            uint8_t x = raw[pos++];
+            if (sh < 64) zz |= (uint64_t)(x & 0x7Fu) << sh;
+            if (x < 0x80u) break;
+            sh += 7;
+        }
+        uint32_t ux = (uint32_t)zz;
+        int32_t ds = (int32_t)((ux >> 1) ^ (0u - (ux & 1u)));
+        prev_shift += ds;
+        uint32_t k = bases[i];
+        uint32_t v = k + (uint32_t)prev_shift;
+        if (k != 0xFFFFFFFFu) {
+            uint32_t h = (k * 2654435761u) & ht_mask;
+            while (ht_keys[h] != 0xFFFFFFFFu && ht_keys[h] != k) h = (h + 1u) & ht_mask;
+            ht_keys[h] = k;
+            ht_vals[h] = v;
+        }
+    }
+
+    if (scan_end > dict_len) scan_end = (uint32_t)dict_len;
+    if (scan_start < scan_end) {
+        if (flags == 0u) {
+            size_t i = (size_t)(scan_start & ~3u);
+            size_t end = (size_t)(scan_end & ~3u);
+            for (; i + 4u <= end; i += 4u) {
+                uint32_t ins = goape_rd32_le(dict + i);
+                if ((ins & 0xFC000000u) == 0x94000000u) {
+                    uint32_t k = ins & 0x03FFFFFFu;
+                    uint32_t h = (k * 2654435761u) & ht_mask;
+                    while (ht_keys[h] != 0xFFFFFFFFu) {
+                        if (ht_keys[h] == k) {
+                            uint32_t out_ins = (ins & 0xFC000000u) | (ht_vals[h] & 0x03FFFFFFu);
+                            __builtin_memcpy(dict + i, &out_ins, 4);
+                            break;
+                        }
+                        h = (h + 1u) & ht_mask;
+                    }
+                }
+            }
+        } else {
+            size_t i = (size_t)scan_start;
+            size_t end = (size_t)scan_end;
+            for (; i + 5u <= end; i++) {
+                if ((dict[i] & 0xFEu) == 0xE8u) {
+                    uint32_t k = goape_rd32_le(dict + i + 1);
+                    if (k != 0xFFFFFFFFu) {
+                        uint32_t h = (k * 2654435761u) & ht_mask;
+                        while (ht_keys[h] != 0xFFFFFFFFu) {
+                            if (ht_keys[h] == k) {
+                                uint32_t v = ht_vals[h];
+                                __builtin_memcpy(dict + i + 1, &v, 4);
+                                i += 4u;
+                                break;
+                            }
+                            h = (h + 1u) & ht_mask;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    *src_p = src + 24u + plen;
+    *src_len_p = src_len - (24u + plen);
+    return 1;
+}
+
 #endif /* GOAPE_CAPEDEC_H */

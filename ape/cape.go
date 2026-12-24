@@ -29,15 +29,16 @@ import (
 //   - Optimal DP encoder with 2/3/4/6-byte hash chains & aligned-offset preference.
 
 const (
-	capeMagic      = 0x45504143 // "CAPE" little-endian
-	capeHdrSize    = 8
-	capeEntSize    = 12
-	capeMaxFrames  = 16
-	capeMaxBits    = 11
-	capeAlBits     = 8
-	capeMaxBlock   = 128 << 10
-	capeMaxMatch   = 32767
-	capeFramePad   = 8 // 8 bytes zero tail padding for safe branchless rd64
+	capeMagic        = 0x45504143 // "CAPE" little-endian
+	capeHdrSize      = 8
+	capeEntSize      = 12
+	capeMaxFrames    = 16
+	capeMaxBits      = 11
+	capeAlBits       = 8
+	capeMaxBlock     = 128 << 10
+	capeMaxMatch     = 32767
+	capeFramePad     = 8          // 8 bytes zero tail padding for safe branchless rd64
+	capeWaveDictFlag = 0x80000000 // bit 31 of ent[i].aux marks a Wave-2 internal dict end offset
 )
 
 // --- Canonical Length-Limited Huffman ---
@@ -595,11 +596,12 @@ func capeMakeToken(ll, ml, mode int) byte {
 }
 
 // Offset coding for mode == 3:
-//   off <= 16: slot = off - 1 (0..15), eb = 0, al = -1
-//   off > 16:  d = off - 1; b = bits.Len(d)-1 (>=4); sub = (d>>(b-1))&1;
-//              slot = 16 + (b-4)*2 + sub; totalLow = b-1 (>=3);
-//              if totalLow >= 4: al = d & 15, eb = totalLow - 4, ev = (d >> 4) & ((1<<eb)-1)
-//              else (totalLow == 3): al = d & 7, eb = 0, ev = 0
+//
+//	off <= 16: slot = off - 1 (0..15), eb = 0, al = -1
+//	off > 16:  d = off - 1; b = bits.Len(d)-1 (>=4); sub = (d>>(b-1))&1;
+//	           slot = 16 + (b-4)*2 + sub; totalLow = b-1 (>=3);
+//	           if totalLow >= 4: al = d & 15, eb = totalLow - 4, ev = (d >> 4) & ((1<<eb)-1)
+//	           else (totalLow == 3): al = d & 7, eb = 0, ev = 0
 func capeOffToSlot(off int) (slot byte, eb uint, ev uint32, al int) {
 	d := off - 1
 	if d < 16 {
@@ -1781,6 +1783,12 @@ func capeBytesLevel(src, dict []byte, isARM64 bool, level int) ([]byte, error) {
 		slices[i] = src[r[0]:r[1]]
 	}
 	frames := make([][]byte, len(slices))
+	waveDictEnds := make([]uint32, len(slices))
+	use2Wave := level >= 3 && len(ranges) >= 8
+	w1End := 0
+	if use2Wave {
+		w1End = ranges[3][1]
+	}
 	workers := runtime.NumCPU()
 	if workers > len(slices) {
 		workers = len(slices)
@@ -1796,6 +1804,23 @@ func capeBytesLevel(src, dict []byte, isARM64 bool, level int) ([]byte, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			if use2Wave && idx >= 4 {
+				if len(dict) == 0 {
+					frames[idx] = capeEncodeFrameLevel(src[:w1End], s, isARM64, level)
+					waveDictEnds[idx] = capeWaveDictFlag | uint32(w1End)
+					return
+				}
+				// Cross-arch dict present: pick whichever is smaller per frame (external dict vs own Wave-1 prefix).
+				fExt := capeEncodeFrameLevel(dict, s, isARM64, level)
+				fW1 := capeEncodeFrameLevel(src[:w1End], s, isARM64, level)
+				if len(fW1) < len(fExt) {
+					frames[idx] = fW1
+					waveDictEnds[idx] = capeWaveDictFlag | uint32(w1End)
+				} else {
+					frames[idx] = fExt
+				}
+				return
+			}
 			frames[idx] = capeEncodeFrameLevel(dict, s, isARM64, level)
 		}(i, sl)
 	}
@@ -1814,7 +1839,7 @@ func capeBytesLevel(src, dict []byte, isARM64 bool, level int) ([]byte, error) {
 		ent := capeHdrSize + i*capeEntSize
 		binary.LittleEndian.PutUint32(out[ent+0:], uint32(len(f)))
 		binary.LittleEndian.PutUint32(out[ent+4:], uint32(len(slices[i])))
-		binary.LittleEndian.PutUint32(out[ent+8:], 0)
+		binary.LittleEndian.PutUint32(out[ent+8:], waveDictEnds[i])
 		copy(out[p:], f)
 		p += len(f)
 	}
@@ -2463,7 +2488,11 @@ func capeDecompress(src, dict []byte) ([]byte, error) {
 	if dataOff > len(src) {
 		return nil, errors.New("cape: truncated frame table")
 	}
-	type fEntry struct{ cl, rl int }
+	type fEntry struct {
+		cl, rl      int
+		sp, dp      int
+		waveDictEnd int
+	}
 	ents := make([]fEntry, nf)
 	sp := dataOff
 	totalRaw := 0
@@ -2471,10 +2500,15 @@ func capeDecompress(src, dict []byte) ([]byte, error) {
 		eOff := capeHdrSize + i*capeEntSize
 		cl := int(binary.LittleEndian.Uint32(src[eOff:]))
 		rl := int(binary.LittleEndian.Uint32(src[eOff+4:]))
+		aux := binary.LittleEndian.Uint32(src[eOff+8:])
+		wde := 0
+		if (aux & capeWaveDictFlag) != 0 {
+			wde = int(aux &^ capeWaveDictFlag)
+		}
 		if cl < 0 || rl < 0 || cl > len(src)-sp || rl > int(maxEXDiffOutputBytes)-totalRaw {
 			return nil, errors.New("cape: invalid frame entry bounds")
 		}
-		ents[i] = fEntry{cl: cl, rl: rl}
+		ents[i] = fEntry{cl: cl, rl: rl, sp: sp, dp: totalRaw, waveDictEnd: wde}
 		sp += cl
 		totalRaw += rl
 	}
@@ -2482,18 +2516,32 @@ func capeDecompress(src, dict []byte) ([]byte, error) {
 		return nil, errors.New("cape: trailing bytes after frames")
 	}
 	out := make([]byte, totalRaw)
-	sp = dataOff
-	dp := 0
+	// Pass 1 (Wave 1): frames using external dict (waveDictEnd == 0)
 	for i := 0; i < nf; i++ {
-		if ents[i].rl > 0 {
-			dec, err := capeDecodeFrame(dict, src[sp:sp+ents[i].cl], ents[i].rl)
-			if err != nil {
-				return nil, fmt.Errorf("cape: frame %d: %w", i, err)
-			}
-			copy(out[dp:], dec)
+		e := ents[i]
+		if e.waveDictEnd != 0 || e.rl == 0 {
+			continue
 		}
-		sp += ents[i].cl
-		dp += ents[i].rl
+		dec, err := capeDecodeFrame(dict, src[e.sp:e.sp+e.cl], e.rl)
+		if err != nil {
+			return nil, fmt.Errorf("cape: frame %d: %w", i, err)
+		}
+		copy(out[e.dp:], dec)
+	}
+	// Pass 2 (Wave 2): frames using decoded Wave-1 prefix out[:waveDictEnd] as read-only dict
+	for i := 0; i < nf; i++ {
+		e := ents[i]
+		if e.waveDictEnd == 0 || e.rl == 0 {
+			continue
+		}
+		if e.waveDictEnd > e.dp {
+			return nil, fmt.Errorf("cape: frame %d: invalid waveDictEnd %d > %d", i, e.waveDictEnd, e.dp)
+		}
+		dec, err := capeDecodeFrame(out[:e.waveDictEnd], src[e.sp:e.sp+e.cl], e.rl)
+		if err != nil {
+			return nil, fmt.Errorf("cape: frame %d: %w", i, err)
+		}
+		copy(out[e.dp:], dec)
 	}
 	return out, nil
 }

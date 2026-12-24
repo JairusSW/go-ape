@@ -341,6 +341,7 @@ struct zstd_frame_job {
     size_t         ex_out_off;
     size_t         ex_out_len;
     int            ex_fused;
+    size_t         wave_dict_end;
 #else
     uint8_t       *dctx_buf;
     size_t         dctx_buf_sz;
@@ -454,6 +455,25 @@ static int decompress_zstd_win(
     nframes = (int)nf;
     if (sp != src_len) return -1;
 #elif defined(GOAPE_USE_CAPE)
+    if (exdiff && dict && dict_len > 0) {
+        size_t gneed = 0;
+        int gpr = goape_grlc_probe(src, src_len, &gneed);
+        if (gpr < 0) return -1;
+        if (gpr > 0) {
+            struct goape_cape_state *gst = (struct goape_cape_state *)api->VirtualAlloc(
+                NULL, sizeof(struct goape_cape_state), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+            uint8_t *gsc = gst ? (uint8_t *)api->VirtualAlloc(NULL, gneed, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
+            if (!gst || !gsc) {
+                if (gsc) api->VirtualFree(gsc, 0, MEM_RELEASE);
+                if (gst) api->VirtualFree(gst, 0, MEM_RELEASE);
+                return -1;
+            }
+            int grc = goape_grlc_apply(gst, &src, &src_len, (uint8_t *)(uintptr_t)dict, dict_len, gsc, gneed);
+            api->VirtualFree(gsc, 0, MEM_RELEASE);
+            api->VirtualFree(gst, 0, MEM_RELEASE);
+            if (grc < 0) return -1;
+        }
+    }
     if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
     uint32_t nf = goape_rd32_le(src + 4);
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
@@ -463,11 +483,13 @@ static int decompress_zstd_win(
         NULL, (size_t)nf * sizeof(struct goape_cape_state), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
     );
     if (!cape_states) return -1;
+    int has_wave2 = 0;
     sp = data_off;
     for (uint32_t i = 0; i < nf; i++) {
         const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
         size_t cl = goape_rd32_le(ent + 0);
         size_t rl = goape_rd32_le(ent + 4);
+        uint32_t aux = goape_rd32_le(ent + 8);
         size_t cap = exdiff ? max_exdiff : out_len;
         if (cl > src_len - sp || rl > cap - dp || (rl > 0 && cl == 0)) {
             api->VirtualFree(cape_states, 0, MEM_RELEASE);
@@ -485,9 +507,21 @@ static int decompress_zstd_win(
         jobs[i].bcj_kind = bcj_kind;
         jobs[i].exdiff = exdiff;
         jobs[i].cape_st = &cape_states[i];
-        jobs[i].ex_out_off = goape_rd32_le(ent + 8);
+        jobs[i].ex_out_off = aux;
         jobs[i].ex_out_len = 0;
         jobs[i].ex_fused = 0;
+        jobs[i].wave_dict_end = 0;
+        if (!exdiff && (aux & GOAPE_CAPE_WAVE_DICT_FLAG)) {
+            size_t wde = (size_t)(aux & ~GOAPE_CAPE_WAVE_DICT_FLAG);
+            if (wde > dp) {
+                api->VirtualFree(cape_states, 0, MEM_RELEASE);
+                return -1;
+            }
+            jobs[i].wave_dict_end = wde;
+            jobs[i].dict = out;
+            jobs[i].dict_len = wde;
+            has_wave2 = 1;
+        }
         jobs[i].written = 0;
         jobs[i].ok = 0;
         sp += cl;
@@ -497,6 +531,11 @@ static int decompress_zstd_win(
     if (sp != src_len) {
         api->VirtualFree(cape_states, 0, MEM_RELEASE);
         return -1;
+    }
+    if (has_wave2 && bcj_kind != GOAPE_BCJ_NONE) {
+        for (int i = 0; i < nframes; i++) {
+            if (jobs[i].wave_dict_end == 0) jobs[i].bcj_kind = GOAPE_BCJ_NONE;
+        }
     }
     if (exdiff && nframes > 0 && jobs[0].ex_out_off == 0) {
         int can_fuse = 1;
@@ -614,10 +653,56 @@ static int decompress_zstd_win(
                 if (!jobs[i].ok) { ok = 0; break; }
             }
 #ifdef GOAPE_USE_CAPE
+            if (ok && has_wave2 && bcj_kind != GOAPE_BCJ_NONE) {
+                for (int i = 0; i < nframes; i++) {
+                    if (jobs[i].wave_dict_end == 0 && jobs[i].dst_len > 0) {
+                        goape_bcj_decode_isa_at(jobs[i].dst, jobs[i].dst_len, jobs[i].dst_off, bcj_kind);
+                    }
+                }
+            }
             api->VirtualFree(cape_states, 0, MEM_RELEASE);
 #endif
             return ok ? 0 : -1;
         }
+#ifdef GOAPE_USE_CAPE
+        if (has_wave2) {
+            int ok = 1;
+            for (int wave = 0; wave < 2 && ok; wave++) {
+                int wlist[MAX_ZSTD_THREADS];
+                int wn = 0;
+                for (int i = 0; i < nframes; i++) {
+                    if ((wave == 0 && jobs[i].wave_dict_end == 0) || (wave == 1 && jobs[i].wave_dict_end > 0)) {
+                        wlist[wn++] = i;
+                    }
+                }
+                if (wn == 0) continue;
+                HANDLE threads[MAX_ZSTD_THREADS];
+                DWORD nthreads = 0;
+                for (int k = 1; k < wn; k++) {
+                    HANDLE h = api->CreateThread(NULL, 65536, zstd_frame_worker, &jobs[wlist[k]], 0, NULL);
+                    if (h) threads[nthreads++] = h;
+                    else zstd_frame_worker(&jobs[wlist[k]]);
+                }
+                zstd_frame_worker(&jobs[wlist[0]]);
+                if (nthreads > 0) {
+                    api->WaitForMultipleObjects(nthreads, threads, 1, INFINITE);
+                    for (DWORD k = 0; k < nthreads; k++) api->CloseHandle(threads[k]);
+                }
+                for (int k = 0; k < wn; k++) {
+                    if (!jobs[wlist[k]].ok) { ok = 0; break; }
+                }
+            }
+            if (ok && bcj_kind != GOAPE_BCJ_NONE) {
+                for (int i = 0; i < nframes; i++) {
+                    if (jobs[i].wave_dict_end == 0 && jobs[i].dst_len > 0) {
+                        goape_bcj_decode_isa_at(jobs[i].dst, jobs[i].dst_len, jobs[i].dst_off, bcj_kind);
+                    }
+                }
+            }
+            api->VirtualFree(cape_states, 0, MEM_RELEASE);
+            return ok ? 0 : -1;
+        }
+#endif
         HANDLE threads[MAX_ZSTD_THREADS];
         DWORD nthreads = 0;
         for (int i = 1; i < nframes; i++) {
@@ -726,9 +811,9 @@ static uint8_t *decompress_zstd_win_rec(
     if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
         size_t gidx = goape_gopcln_find_magic(out, (size_t)e->raw);
         if (gidx != (size_t)-1) {
-            size_t pcl = goape_gopcln_pctab_len_at(out, (size_t)e->raw, gidx);
-            uint8_t *sc = pcl ? (uint8_t *)api->VirtualAlloc(NULL, pcl, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
-            goape_gopcln_decode_at(out, (size_t)e->raw, gidx, sc, sc ? pcl : 0);
+            size_t sc_len = goape_gopcln_scratch_len_at(out, (size_t)e->raw, gidx);
+            uint8_t *sc = sc_len ? (uint8_t *)api->VirtualAlloc(NULL, sc_len, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : NULL;
+            goape_gopcln_decode_at(out, (size_t)e->raw, gidx, sc, sc ? sc_len : 0);
             if (sc) api->VirtualFree(sc, 0, MEM_RELEASE);
         }
     }

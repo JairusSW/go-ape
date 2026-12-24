@@ -152,3 +152,48 @@ func TestCapeIsDefaultCompression(t *testing.T) {
 		}
 	}
 }
+
+func TestCapeV4TwoWaveAndGRLC(t *testing.T) {
+	// 1. 2-wave cross-frame dictionary round-trip (level=3, >= 1 MiB triggers 8+ frames)
+	src := make([]byte, 1200000)
+	for i := range src {
+		src[i] = byte(((i / 4) * 31) ^ (i / 4096))
+	}
+	copy(src[600000:], src[:300000]) // strong Wave-2 match against Wave-1 prefix
+
+	comp, err := capeBytesLevel(src, nil, true, 3)
+	if err != nil {
+		t.Fatalf("capeBytesLevel(3): %v", err)
+	}
+	dec, err := capeDecompress(comp, nil)
+	if err != nil {
+		t.Fatalf("capeDecompress 2-wave: %v", err)
+	}
+	if !bytes.Equal(dec, src) {
+		t.Fatalf("2-wave round-trip mismatch")
+	}
+
+	// 2. 2-wave with external dict (per-frame best-of)
+	dict := append([]byte(nil), src[:200000]...)
+	compD, err := capeBytesLevel(src, dict, false, 3)
+	if err != nil {
+		t.Fatalf("capeBytesLevel(3, dict): %v", err)
+	}
+	decD, err := capeDecompress(compD, dict)
+	if err != nil {
+		t.Fatalf("capeDecompress 2-wave+dict: %v", err)
+	}
+	if !bytes.Equal(decD, src) {
+		t.Fatalf("2-wave+dict round-trip mismatch")
+	}
+
+	// 3. applyGoReloc on non-GRLC stream is a no-op; truncated/corrupt GRLC fails cleanly.
+	rem, rd, err := applyGoReloc(comp, dict)
+	if err != nil || !bytes.Equal(rem, comp) || !bytes.Equal(rd, dict) {
+		t.Fatalf("non-GRLC applyGoReloc failed: err=%v", err)
+	}
+	bad := []byte{'G', 'R', 'L', 'C', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 99, 0, 0, 0}
+	if _, _, err := applyGoReloc(bad, dict); err == nil {
+		t.Fatalf("expected error on truncated GRLC payload")
+	}
+}

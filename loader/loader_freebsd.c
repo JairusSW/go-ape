@@ -343,6 +343,18 @@ static int decompress_zstd_buf_fb(
 ) {
     struct goape_cape_state *st = (struct goape_cape_state *)cape_st_ptr;
     if (!st) return -1;
+    if (exdiff && dict && dict_len > 0) {
+        size_t gneed = 0;
+        int gpr = goape_grlc_probe(src, src_len, &gneed);
+        if (gpr < 0) return -1;
+        if (gpr > 0) {
+            long gm = sys6(SYS_mmap, 0, (long)gneed, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+            if (!mmap_ok(gm)) return -1;
+            int grc = goape_grlc_apply(st, &src, &src_len, (uint8_t *)(uintptr_t)dict, dict_len, (uint8_t *)(uintptr_t)gm, gneed);
+            sys2(SYS_munmap, gm, (long)gneed);
+            if (grc < 0) return -1;
+        }
+    }
     if (src_len < GOAPE_CAPE_HDR_SIZE || goape_rd32_le(src) != GOAPE_CAPE_MAGIC) return -1;
     uint32_t nf = goape_rd32_le(src + 4);
     if (nf == 0 || nf > 16) return -1;
@@ -385,14 +397,42 @@ static int decompress_zstd_buf_fb(
     }
     if (total_rl != out_len) return -1;
     size_t dp = 0;
+    int has_wave2 = 0;
+    for (uint32_t i = 0; i < nf; i++) {
+        const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+        if (goape_rd32_le(ent + 8) & GOAPE_CAPE_WAVE_DICT_FLAG) { has_wave2 = 1; break; }
+    }
     for (uint32_t i = 0; i < nf; i++) {
         const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
         size_t cl = goape_rd32_le(ent + 0);
         size_t rl = goape_rd32_le(ent + 4);
-        if (rl > 0 && goape_cape_decode_frame(st, dict, dict_len, out + dp, rl, src + sp, cl) != 0) return -1;
-        if (bcj_arm64) goape_bcj_decode_at(out + dp, rl, dp);
+        uint32_t aux = goape_rd32_le(ent + 8);
+        const uint8_t *fdict = dict;
+        size_t fdict_len = dict_len;
+        if (aux & GOAPE_CAPE_WAVE_DICT_FLAG) {
+            size_t wde = (size_t)(aux & ~GOAPE_CAPE_WAVE_DICT_FLAG);
+            if (wde > dp) return -1;
+            fdict = out;
+            fdict_len = wde;
+        }
+        if (rl > 0 && goape_cape_decode_frame(st, fdict, fdict_len, out + dp, rl, src + sp, cl) != 0) return -1;
+        if (bcj_arm64 && (!has_wave2 || (aux & GOAPE_CAPE_WAVE_DICT_FLAG))) {
+            goape_bcj_decode_at(out + dp, rl, dp);
+        }
         sp += cl;
         dp += rl;
+    }
+    if (bcj_arm64 && has_wave2) {
+        dp = 0;
+        for (uint32_t i = 0; i < nf; i++) {
+            const uint8_t *ent = src + GOAPE_CAPE_HDR_SIZE + (size_t)i * GOAPE_CAPE_ENT_SIZE;
+            size_t rl = goape_rd32_le(ent + 4);
+            uint32_t aux = goape_rd32_le(ent + 8);
+            if (!(aux & GOAPE_CAPE_WAVE_DICT_FLAG) && rl > 0) {
+                goape_bcj_decode_at(out + dp, rl, dp);
+            }
+            dp += rl;
+        }
     }
     return 0;
 }
@@ -503,11 +543,11 @@ static uint8_t *decompress_zstd_rec_fb(
     if (depth == 0 && (e->dflags & GOAPE_FILTER_GOPCLN)) {
         size_t gidx = goape_gopcln_find_magic((const uint8_t *)(uintptr_t)out, (size_t)e->raw);
         if (gidx != (size_t)-1) {
-            size_t pcl = goape_gopcln_pctab_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
-            long sc = pcl ? sys6(SYS_mmap, 0, (long)pcl, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) : -1;
+            size_t sc_len = goape_gopcln_scratch_len_at((const uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx);
+            long sc = sc_len ? sys6(SYS_mmap, 0, (long)sc_len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0) : -1;
             goape_gopcln_decode_at((uint8_t *)(uintptr_t)out, (size_t)e->raw, gidx,
-                                   mmap_ok(sc) ? (uint8_t *)(uintptr_t)sc : 0, mmap_ok(sc) ? pcl : 0);
-            if (mmap_ok(sc)) sys2(SYS_munmap, sc, (long)pcl);
+                                   mmap_ok(sc) ? (uint8_t *)(uintptr_t)sc : 0, mmap_ok(sc) ? sc_len : 0);
+            if (mmap_ok(sc)) sys2(SYS_munmap, sc, (long)sc_len);
         }
     }
     return (uint8_t *)(uintptr_t)out;

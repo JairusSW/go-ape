@@ -432,11 +432,15 @@ func exdiffDecompressCape(comp []byte, old []byte, rawSize int64) ([]byte, error
 	if rawSize < 0 {
 		return nil, errors.New("exdiff: negative output size")
 	}
-	stream, err := capeDecompress(comp, nil)
+	remComp, relocOld, err := applyGoReloc(comp, old)
 	if err != nil {
 		return nil, err
 	}
-	return applyEXDiffStream(stream, old, rawSize)
+	stream, err := capeDecompress(remComp, nil)
+	if err != nil {
+		return nil, err
+	}
+	return applyEXDiffStream(stream, relocOld, rawSize)
 }
 
 const maxEXDiffOutputBytes int64 = 512 << 20

@@ -21,7 +21,7 @@ import (
 
 // LoaderVersion identifies the on-disk cache filename (.go-ape-ldr-<version>)
 // shared across all default (CAPE / uncompressed) go-ape executables on a host.
-const LoaderVersion = "3e"
+const LoaderVersion = "4a"
 
 // CapeLoaderVersion identifies the on-disk cache filename for --compress=cape executables.
 const CapeLoaderVersion = LoaderVersion
