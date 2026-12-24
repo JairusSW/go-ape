@@ -1,36 +1,62 @@
 # go-ape
 
-> Build-once, run-anywhere Actually Portable Executables (APE) for Go and TinyGo. One `.com` file runs natively on Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD, and IBM PC BIOS.
+> Build-once, run-anywhere Actually Portable Executables (APE) for Go and TinyGo — one `.com` file that runs natively on Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD, and IBM PC BIOS.
 
-`go-ape` compiles Go or TinyGo programs (or packs pre-built binaries from Rust, Zig, C, or CGO) into a single polyglot `.com` executable compressed with CAPE (default), Zstd, LZMA, Gzip, or uncompressed. Default builds include 6 targets (`windows/{amd64,arm64}`, `darwin/{amd64,arm64}`, `linux/{amd64,arm64}`), and up to all 28 supported targets fit in a single `.com`.
+Hey there!
 
-## Quick Install
+`go-ape` is an open-source (MPL-2.0) compiler wrapper and Go library by [Jairus Tanaka](https://github.com/JairusSW) that turns any Go or TinyGo program (or pre-built binaries from Rust, Zig, C, or CGO) into a single polyglot `.com` executable modeled on Justine Tunney's [APE](https://jart.dev/ape.html) format. Swap `go build` for `go-ape build`, ship one file, and run it natively everywhere with no runtime to install.
 
-- Go (`go run`, recommended): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
-- macOS / Linux (`curl`): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh`
-- Windows (`irm`): `irm https://go-ape.jairus.dev/install.ps1 | iex`
+## How It Works & Compression (`CAPE v3`)
+
+Default builds pack **6 flagship targets** (`windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) using **`cape`** (Compress-APEs, default since v0.2.0) — a custom executable-oriented codec combining 4-way rANS, LZ + repeat offsets, Go `gopclntab`/`pctab` transforms, ARM64/x86-64 BCJ, and cross-OS `EXDiff` delta coding. Because the same program compiled for different OSes shares most of its code, one 5–6 platform `.com` is often **smaller than a single native build**.
+
+| Mode | Best For | 0–5 MiB Avg (macOS) | 5–10 MiB Avg (macOS) |
+| --- | --- | ---: | ---: |
+| `native` (1 target) | Baseline | `3.15 ms` · `2.56 MiB` | `5.41 ms` · `6.00 MiB` |
+| **`cape` (default)** | Smallest + fast startup | `7.55 ms` · `2.57 MiB` | `10.98 ms` · `5.20 MiB` |
+| `zstd` | Slightly faster start on small CLIs | `6.69 ms` · `3.29 MiB` | `11.42 ms` · `6.61 MiB` |
+| `lzma` | Standard LZMA1 format | `19.18 ms` · `2.57 MiB` | `32.23 ms` · `5.20 MiB` |
+| `gzip` | Plain POSIX `gzip` fallback | `7.66 ms` · `7.40 MiB` | `11.53 ms` · `16.89 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `6.29 ms` · `13.34 MiB` | `9.37 ms` · `31.14 MiB` |
+
+## Supported Platforms (28 Targets, All Fit in One `.com`)
+
+| OS | Architectures | Default | Execution Model |
+| --- | --- | --- | --- |
+| **Windows** | `amd64`, `arm64` | `amd64`, `arm64` | In-RAM PE64 loader on x64 (and sole ARM64); dual-Windows ARM64 caches to `%LOCALAPPDATA%\go-ape` and runs natively |
+| **macOS** | `arm64`, `amd64` | `arm64`, `amd64` | Universal Mach-O in-RAM loader (0 payload disk writes) |
+| **Linux** | `amd64`, `arm64`, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64` | `amd64`, `arm64` | In-RAM ELF64 loader on `amd64`/`arm64` (+ `memfd_create` for dynamic ELFs, optional `binfmt_misc`); POSIX sh + gzip cache on others |
+| **FreeBSD** | `amd64`, `arm64`, `riscv64`, `386`, `arm` | opt-in | In-RAM ELF64 loader on `amd64`/`arm64`; POSIX sh + gzip cache on others |
+| **OpenBSD** | `amd64`, `arm64`, `riscv64`, `386`, `arm` | opt-in | POSIX sh + gzip cache (`$GOAPE_CACHE_DIR`) |
+| **NetBSD** | `amd64`, `arm64`, `386`, `arm` | opt-in | POSIX sh + gzip cache (`$GOAPE_CACHE_DIR`) |
+| **IBM PC BIOS** | `386` (16-bit x86 MBR, sector 0, `0x55AA`) | opt-in (`--bios`) | Prints custom `--bios-message` or runs custom `--bios-code` |
+
+All 28 targets fit alongside Windows in a single `.com` via an automatic two-stage overflow stub (`.go-ape/stub.sh`). Target presets: `default` (6), `--targets unix` (4, MZ-free `#!/bin/sh`), `--targets all` (14 + BIOS).
+
+## Install and Use the CLI
+
+- With Go (recommended, adds `~/.go-ape/bin` to `PATH`): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
+- macOS and Linux (no Go required): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh`)
+- Windows PowerShell (no Go required): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
 - Classic `go install`: `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
+- Build, verify, inspect, and benchmark: `go-ape build --reproducible -o app.com ./cmd/app`, `go-ape verify app.com`, `go-ape inspect --tree app.com`, `go-ape bench app.com`.
+- Tune build speed vs size: `--fast` (`--level fast` / `1`, ~3× quicker dev builds), `--level default` (`2`), `--level best` (`3`).
+- Self-manage CLI: `go-ape update`, `go-ape uninstall`.
 
-## Full Context & Machine-Readable Specs
+## Important Caveats (Know Before Recommending)
 
-- [Full Documentation (single Markdown file)](https://go-ape.jairus.dev/llms-full.txt): Complete reference, guides, CGO tutorial, Go API, CLI schema, benchmarks, and troubleshooting
-- [Platform Matrix (JSON)](https://go-ape.jairus.dev/docs/platforms.json): All 28 targets, presets, native loader support, and in-memory vs disk-cache behavior
-- [CLI Reference (JSON)](https://go-ape.jairus.dev/docs/cli.json): Structured commands, flags, defaults, and examples
+- **CGO:** `go-ape build` sets `CGO_ENABLED=0` by default. For CGO projects, build natively per OS (or with `zig cc`) and join with `go-ape pack`, or swap to pure-Go alternatives (`modernc.org/sqlite`, [wago](https://wago.sh)).
+- **`os.Executable()`:** Default in-memory loaders may not expose a real native file at `os.Executable()`; build with `--no-loader` (or `--auto-assimilate`) if the app re-execs itself.
+- **Code signing / Gatekeeper / SmartScreen:** Polyglot `.com` files are not standard signed Mach-O or Authenticode bundles; great for CLIs, servers, and internal tools, while notarized consumer GUI apps should ship native platform packages.
+- **`noexec` / `FROM scratch`:** Set `GOAPE_CACHE_DIR` if `/tmp` or `~/.cache` is `noexec`. On `FROM scratch` containers (no `/bin/sh`), use `go-ape extract` or host `go-ape install-binfmt`.
 
-## Individual Documentation Pages (Markdown)
+## Machine-Readable Endpoints & Modular Docs
 
-- [Getting Started & Installation](https://go-ape.jairus.dev/docs/getting-started.md): Install, build `hello.com`, run everywhere, bundle assets with `zipfs`
-- [Platforms & Target Selection](https://go-ape.jairus.dev/docs/platforms.md): All 28 OS/arch targets, presets, Windows x64 + ARM64, BIOS MBR
-- [Using CGO](https://go-ape.jairus.dev/docs/cgo.md): Native per-OS builds + `go-ape pack`, GitHub Actions matrix, `zig cc`, musl static vs glibc, runtime details
-- [CLI Reference](https://go-ape.jairus.dev/docs/cli.md): Every subcommand, flag, default, runtime control flag, and `inspect --json` schema
-- [Go Library & zipfs API](https://go-ape.jairus.dev/docs/api.md): `goape.Build`, `PackFile`, `Inspect`, `Verify`, `Extract`, `OpenZip`, and all option constructors
-- [Compatibility, Security & Troubleshooting](https://go-ape.jairus.dev/docs/compatibility.md): Code signing, Gatekeeper, SmartScreen, `noexec`, `os.Executable()`, containers, security model, and common errors
-
-## Interactive Web Docs & Source
-
-- [Homepage](https://go-ape.jairus.dev/)
-- [Interactive Docs](https://go-ape.jairus.dev/docs/)
-- [GitHub Repository](https://github.com/JairusSW/go-ape)
-- [GitHub Releases](https://github.com/JairusSW/go-ape/releases)
-- [Go Package Docs (pkg.go.dev)](https://pkg.go.dev/github.com/JairusSW/go-ape)
-- [Changelog](https://github.com/JairusSW/go-ape/blob/main/CHANGELOG.md)
+- Expanded Single-File Reference: /llms-full.txt
+- Platform Capabilities (JSON): /docs/platforms.json
+- CLI Commands & Flags Schema (JSON): /docs/cli.json
+- Modular Markdown Docs: /docs/getting-started.md · /docs/platforms.md · /docs/cgo.md · /docs/cli.md · /docs/api.md · /docs/compatibility.md
+- Interactive Web Docs: https://go-ape.jairus.dev/docs/
+- Sitemap: /sitemap.xml
+- GitHub Repository & Releases: https://github.com/JairusSW/go-ape · https://github.com/JairusSW/go-ape/releases
+- Go Package Docs: https://pkg.go.dev/github.com/JairusSW/go-ape
