@@ -237,9 +237,9 @@ go-ape build -o hello.com .</div>
 <article id="p-files" data-t="Bundle files">
   <h1>Bundle files</h1>
   <p class="lede">Your <code>.com</code> is also a zip. Put files in it, then read them back on any OS.</p>
-  <h2>Add files</h2>
-  <p>Repeat <code>--asset</code> for each file. The name on the left is what your program will call it.</p>
-  <div data-code="sh">go-ape build --asset assets/config.json=./config.json -o app.com .</div>
+  <h2>Add files or directories</h2>
+  <p>Repeat <code>--asset</code> for individual files, or <code>--asset-dir</code> to recursively bundle a directory. The name on the left is what your program will call it.</p>
+  <div data-code="sh">go-ape build --asset assets/config.json=./config.json --asset-dir static=./web/dist -o app.com .</div>
   <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Skip the left side and only the file name is kept. <code>--asset assets/config.json</code> goes in as plain <code>config.json</code>.</p></div></div>
   <h2>Read them in Go</h2>
   <p>Add the module, then use <code>zipfs</code> to open the running program as a normal <code>fs.FS</code>.</p>
@@ -273,8 +273,8 @@ data, err := fs.ReadFile(zfs, "assets/config.json")</div>
   <tr><td><code>gzip</code></td><td>You need it to unpack with what a plain Unix already has.</td></tr>
   <tr><td><code>none</code></td><td>Size doesn't matter. Nothing is unpacked.</td></tr></tbody></table></div>
   <h2>How they compare</h2>
-  <p>Up and to the right is better.</p>
-  <div class="cw"><img class="chart lt" loading="lazy" width="880" height="490" src="../img/startup-light.svg" alt="Startup time against file size for each mode. For 0 to 5 MiB programs, cape averages 7.5 ms and 2.6 MiB; zstd 6.7 ms and 3.3 MiB; lzma 19.2 ms and 2.6 MiB."><img class="chart dk" loading="lazy" width="880" height="490" src="../img/startup-dark.svg" alt="Startup time against file size for each mode. For 0 to 5 MiB programs, cape averages 7.5 ms and 2.6 MiB; zstd 6.7 ms and 3.3 MiB; lzma 19.2 ms and 2.6 MiB."></div>
+  <p>Up and to the right is better. CAPE v4 beats <code>lzma</code> on file size while starting ~2–3× faster — and 6-target 5–10 MiB binaries average smaller than a single native build.</p>
+  <div class="cw"><img class="chart lt" loading="lazy" width="880" height="490" src="../img/startup-light.svg" alt="Startup time against file size for each mode (6-target APEs). For 0 to 5 MiB programs, cape averages 8.8 ms and 2.4 MiB; zstd 7.2 ms and 3.2 MiB; lzma 16.5 ms and 2.5 MiB. For 5 to 10 MiB programs, cape averages 13.2 ms and 6.1 MiB vs 5.1 ms and 6.8 MiB native."><img class="chart dk" loading="lazy" width="880" height="490" src="../img/startup-dark.svg" alt="Startup time against file size for each mode (6-target APEs). For 0 to 5 MiB programs, cape averages 8.8 ms and 2.4 MiB; zstd 7.2 ms and 3.2 MiB; lzma 16.5 ms and 2.5 MiB. For 5 to 10 MiB programs, cape averages 13.2 ms and 6.1 MiB vs 5.1 ms and 6.8 MiB native."></div>
   <h2>Faster builds or smaller files</h2>
   <p>Tune CAPE's compression effort with <code>--level</code> (<code>fast</code>/<code>1</code>, <code>default</code>/<code>2</code>, <code>best</code>/<code>3</code>) or the <code>--fast</code> shorthand for ~3× faster dev builds.</p>
   <div data-code="sh">go-ape build --fast -o app.com .
@@ -297,10 +297,11 @@ go-ape build --level best --reproducible -o release.com .</div>
   <p class="lede"><code>go-ape build</code> sets <code>CGO_ENABLED=0</code> by default so pure Go cross-compiles from one machine. When your program links C libraries, here's how to build it cleanly.</p>
   <h2>Why CGO is different</h2>
   <p>Go can compile pure Go for every OS and architecture out of the box. As soon as a package imports <code>"C"</code> (SQLite, DuckDB, SDL, OpenSSL, etc.), Go invokes a C compiler and links against target OS headers and libraries, which aren't bundled with Go.</p>
-  <p>You have two ways to handle this with <code>go-ape</code>:</p>
+  <p>You have three ways to handle this with <code>go-ape</code>:</p>
   <ol>
+    <li><b>Single-command auto-CGO (<code>go-ape build --cgo</code>)</b> — enables <code>CGO_ENABLED=1</code> and automatically invokes <code>zig cc</code> for Linux/Windows cross-targets when Zig is on <code>PATH</code>.</li>
     <li><b>Build natively per OS (or in CI) and join with <code>go-ape pack</code></b> — works for every C library with zero cross-compiler setup.</li>
-    <li><b>Cross-compile from one machine with <code>zig cc</code></b> — great for Linux and Windows targets without VMs.</li>
+    <li><b>Cross-compile manually with <code>zig cc</code></b> — full control over C flags and sysroots without VMs.</li>
   </ol>
   <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Only using CGO for SQLite or WebAssembly? Pure-Go drop-ins like <code>modernc.org/sqlite</code> and <a href="https://wago.sh">wago</a> let you keep single-command <code>go-ape build</code> with zero C toolchains.</p></div></div>
 
@@ -465,6 +466,32 @@ fmt.Println(res.Output, res.Size)</div>
   <p>The full list is on <a href="https://pkg.go.dev/github.com/JairusSW/go-ape">pkg.go.dev</a>.</p>
 </article>
 
+<article id="p-signing" data-t="Signing &amp; self-update">
+  <h1>Signing &amp; self-update</h1>
+  <p class="lede">Sign entire <code>.com</code> binaries with Ed25519 and ship verified self-updates from GitHub Releases.</p>
+  <h2>Generate a key pair</h2>
+  <div data-code="sh">go-ape keygen -o release.key
+# Writes release.key (private, keep secret) and release.key.pub (public, embed in app)</div>
+  <h2>Sign and verify</h2>
+  <p><code>go-ape sign</code> covers every byte of the file — shell stub, Windows PE loader, Unix loaders, manifest, payloads, and assets — in a whole-file Ed25519 signature stored at <code>.go-ape/signature.ed25519</code>.</p>
+  <div data-code="sh" data-out="✓ app.com (go-ape-v1, 6 verified targets, ed25519 signature valid)">go-ape sign --key release.key app.com
+go-ape verify --pubkey release.key.pub app.com</div>
+  <h2>Verified self-updates in Go</h2>
+  <p>Embed the public key and let your binary update itself atomically with <code>github.com/JairusSW/go-ape/selfupdate</code>.</p>
+  <div data-code="go">import "github.com/JairusSW/go-ape/selfupdate"
+
+res, err := selfupdate.Update(ctx, selfupdate.Options{
+	Repo:           "owner/myapp",
+	AssetName:      "myapp.com",
+	CurrentVersion: version,
+	PublicKey:      embeddedPubKey, // required unless AllowUnsigned: true
+})</div>
+  <h2>SBOMs &amp; diffing releases</h2>
+  <div data-code="sh">go-ape sbom --format cyclonedx app.com &gt; app.cdx.json
+go-ape diff v0.9.com v1.0.com</div>
+  <p>Full guides: <a href="signing-and-updates.md"><code>signing-and-updates.md</code></a> · <a href="ci-and-release.md"><code>ci-and-release.md</code></a>.</p>
+</article>
+
 <article id="p-commands" data-t="Commands">
   <h1>Commands</h1>
   <p class="lede">Every command and every flag.</p>
@@ -501,8 +528,8 @@ fmt.Println(res.Output, res.Size)</div>
     <li><b><code>noexec</code> mounts:</b> If <code>/tmp</code> or <code>~/.cache</code> is mounted <code>noexec</code>, set <code>GOAPE_CACHE_DIR</code> to an executable directory (or pre-install with <code>go-ape install-loader &lt;dir&gt;</code>).</li>
   </ul>
   <h2>Security model</h2>
-  <p><code>go-ape verify</code> checks PE headers, PKZIP structure, payload ranges, and SHA-256 checksums against <code>.go-ape/manifest.json</code>. That verifies <b>integrity</b> (no corruption), not cryptographic publisher <b>authenticity</b> — sign your release checksums if distributing untrusted downloads.</p>
-  <p>Cache directories are created with <code>0700</code> permissions and files are written atomically via temp file + <code>rename</code>.</p>
+  <p><code>go-ape verify</code> checks PE headers, the Windows PE section SHA-256, PKZIP structure, CRC-32 of every <code>.go-ape/*</code> entry (including native loaders), and payload SHA-256 checksums against <code>.go-ape/manifest.json</code>. Pass <code>--pubkey</code> to also verify a whole-file Ed25519 signature created by <code>go-ape sign</code> (covering the shell stub, PE, loaders, and all payloads).</p>
+  <p>Cache directories are created with <code>0700</code> permissions and files are written atomically via temp file + <code>rename</code>. Run <code>go-ape doctor</code> to check your environment (Go, TinyGo, Zig, Wine/<code>binfmt_misc</code>, Rosetta 2, and cache permissions).</p>
   <h2>Common errors</h2>
   <div class="scroll"><table><thead><tr><th>Problem</th><th>Fix</th></tr></thead><tbody>
     <tr><td><code>./app.com</code> launches under Wine / WSL on Linux</td><td>By default, the Windows loader detects Wine and hands off to host <code>/bin/sh</code> automatically. For zero Wine overhead (or WSL / <code>--fast-windows</code>), run with <code>sh ./app.com</code> or register native execution once with <code>sudo go-ape install-binfmt</code>.</td></tr>
@@ -512,7 +539,7 @@ fmt.Println(res.Output, res.Size)</div>
     <tr><td>App flags eaten by stub</td><td>Run with <code>GOAPE_PASSTHROUGH=1</code> or build with <code>--no-control-flags</code>.</td></tr>
     <tr><td>Unknown subcommand / flag</td><td>Run <code>go-ape update</code> to upgrade to the latest release.</td></tr>
   </tbody></table></div>
-  <p>Machine-readable docs: <a href="../llms.txt"><code>llms.txt</code></a> · <a href="../llms-full.txt"><code>llms-full.txt</code></a> · <a href="platforms.json"><code>platforms.json</code></a> · <a href="cli.json"><code>cli.json</code></a>.</p>
+  <p>Machine-readable docs: <a href="../llms.txt"><code>llms.txt</code></a> · <a href="../llms-full.txt"><code>llms-full.txt</code></a> · <a href="platforms.json"><code>platforms.json</code></a> · <a href="cli.json"><code>cli.json</code></a> · <a href="https://github.com/JairusSW/go-ape/blob/main/SPEC.md"><code>SPEC.md</code></a>.</p>
 </article>
 
 <article id="p-inside" data-t="What's inside">
@@ -537,7 +564,7 @@ fmt.Println(res.Output, res.Size)</div>
 <script>{
 const $=s=>document.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const NAV=[['Start',['overview','getting-started']],['Guides',['platforms','files','speed','cgo','pack','library']],['Reference',['commands','runtime','compatibility']],['Deep dive',['inside']]];
+const NAV=[['Start',['overview','getting-started']],['Guides',['platforms','files','speed','cgo','pack','signing','library']],['Reference',['commands','runtime','compatibility']],['Deep dive',['inside']]];
 const IDS=NAV.flatMap(g=>g[1]),name=i=>$('#p-'+i).dataset.t;
 
 /* code blocks */
@@ -562,7 +589,7 @@ const run=k=>{const c=$('#run');c.dataset.text=RUN[k][0];$('header',c);c.querySe
 $('#run').onclick=e=>{const k=e.target.dataset.run;if(k){run(k);$(`[data-run=${k}]`).focus()}};run('macOS');
 
 /* home */
-$('#want').innerHTML=[['Build for more platforms','platforms','--os all'],['Ship files with my program','files','--asset'],['Make it smaller or faster','speed','--compress'],['Use CGO & C libraries','cgo','CGO_ENABLED=1'],['Pack a Rust, Zig or C program','pack','go-ape pack'],['Build from my own Go code','library','goape.Build()'],['Look up a flag','commands','go-ape build'],['Check limitations & fixes','compatibility','GOAPE_CACHE_DIR'],['Know how on earth this works','inside','go-ape inspect --tree']].map(([a,b,c])=>`<li><a href="#${b}"><span>${a}</span><code>${c}</code></a></li>`).join('');
+$('#want').innerHTML=[['Build for more platforms','platforms','--targets max'],['Ship files with my program','files','--asset / --asset-dir'],['Make it smaller or faster','speed','--compress cape'],['Use CGO & C libraries','cgo','go-ape build --cgo'],['Pack a Rust, Zig or C program','pack','go-ape pack'],['Sign & self-update binaries','signing','go-ape sign'],['Build from my own Go code','library','goape.Build()'],['Look up a flag','commands','go-ape help'],['Check limitations & diagnostics','compatibility','go-ape doctor'],['Know how on earth this works','inside','go-ape inspect --tree']].map(([a,b,c])=>`<li><a href="#${b}"><span>${a}</span><code>${c}</code></a></li>`).join('');
 
 /* platform picker */
 const OS={Windows:['windows','amd64 arm64'],macOS:['darwin','arm64 amd64'],Linux:['linux','amd64 arm64 riscv64 386 arm ppc64le ppc64 s390x loong64'],FreeBSD:['freebsd','amd64 arm64 riscv64 386 arm'],OpenBSD:['openbsd','amd64 arm64 riscv64 386 arm'],NetBSD:['netbsd','amd64 arm64 386 arm'],'No OS':['','bios']};
@@ -575,17 +602,17 @@ const t=!n?'# pick a platform first':'go-ape build '+(same(SETS.default)?'':same
 $('.pick').onclick=e=>{const k=e.target.dataset.k,s=e.target.dataset.set;if(s)on=new Set(SETS[s]);else if(k){if(on.has(k))on.delete(k);else on.add(k)}else return;pick()};pick();
 
 /* commands */
-$('#cmds').innerHTML=[['build','Build a Go or TinyGo program into one file.'],['pack','Join builds you already have.'],['inspect','Show what is inside. Add <code>--tree</code> for delta chains or <code>--json</code> for scripts.'],['verify','Check headers, offsets and checksums.'],['extract','Pull one build back out.'],['bench','Benchmark warm startup of an APE vs extracted native binary.'],['install','Install <code>go-ape</code> into <code>~/.go-ape/bin</code> and add it to <code>PATH</code>.'],['update','Update <code>go-ape</code> to the latest (or <code>--version</code>) GitHub release.'],['uninstall','Remove <code>go-ape</code>, its <code>PATH</code> entry, and cached fast-loader.'],['install-loader','Put the small loader in place ahead of time.'],['install-binfmt','Let Linux open these files without a shell.'],['uninstall-binfmt','Undo that.'],['version','Print the version.']].map(([a,b])=>`<tr><td><code>${a}</code></td><td>${b}</td></tr>`).join('');
-const FL=[['-o, --output','file','Where to write the result. Named after your package if you skip it.'],['--os','list','windows, darwin, linux, freebsd, netbsd, openbsd, bios. Or default, unix, all.'],['--arch','list','amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64. Or default, or all (amd64, arm64, riscv64).'],['--targets','list','Exact os/arch pairs, or presets: default (6), unix (4), all (14 + bios). Mutually exclusive with --os/--arch.'],['-t, --target','os/arch=path','(pack) Add a pre-built executable. Shorthand --<os>-<arch> <path> also works.'],['--compress','mode','cape (default), zstd, lzma, gzip or none.'],['--level','fast|default|best','CAPE compression effort (1=fast ~3× quicker builds, 2=default, 3=best).'],['--fast','','Shorthand for --level fast.'],['--reproducible','','Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps).'],['--asset','name=file','Put an extra file inside. Repeat for more.'],['--metadata','k=v','Attach a note to the file. Repeat for more.'],['--tinygo','','Build with TinyGo instead of Go.'],['--fast-windows','','Store the Windows build as is, so it starts right away. Bigger file.'],['--no-wine-escape','','Disable automatic Wine-to-/bin/sh handoff in the Windows loader (override at runtime with GOAPE_NO_WINE_ESCAPE=1).'],['--auto-assimilate','','Swap the file for the native build on its first macOS, Linux or BSD run.'],['--no-loader','','Unpack to a cache folder with a plain script instead of the small loader.'],['--no-control-flags','','Turn off --assimilate and --go-ape-info in the finished file.'],['--keep-symbols','','Keep debug symbols. They are stripped by default.'],['--bios','','Make the file bootable on an old PC.'],['--bios-message','text','What it says when it boots.'],['--bios-code','file','Your own boot code.'],['-n, --runs','n','(bench) Number of timed runs (default 10).'],['--warmup','n','(bench) Number of untimed warmup runs (default 2).'],['--version / --check','tag','(update) Pin a version or check for updates without installing.'],['--keep-cache','','(uninstall) Keep ~/.cache/go-ape when removing go-ape.'],['-j, --jobs','n','How many builds to run at once.'],['-v','','Say more while building.']];
+$('#cmds').innerHTML=[['build','Build a Go or TinyGo program into one file. Add <code>--cgo</code> for Zig auto-CGO or <code>--json</code> for scripts.'],['run','Build a temporary APE for the current host and execute it immediately.'],['pack','Join pre-built executables from any compiler into one file.'],['inspect','Show what is inside. Add <code>--tree</code> for delta chains or <code>--json</code> for scripts.'],['diff','Compare two APEs side-by-side (target sizes, deltas, and assets).'],['verify','Check PE/ZIP headers, loader CRCs, payload SHA-256s, and optional <code>--pubkey</code> Ed25519 signature.'],['extract','Pull one build back out.'],['bench','Benchmark warm startup of an APE vs extracted native binary.'],['keygen','Generate an Ed25519 key pair for signing APE releases.'],['sign','Attach a whole-file Ed25519 signature (<code>.go-ape/signature.ed25519</code>).'],['sbom','Generate a CycloneDX 1.5 or SPDX 2.3 SBOM from an APE.'],['doctor','Check Go, TinyGo, Zig, Wine/<code>binfmt_misc</code>, Rosetta 2, and cache permissions.'],['completion','Print shell completion scripts for <code>bash</code>, <code>zsh</code>, <code>fish</code>, or <code>powershell</code>.'],['install','Install <code>go-ape</code> into <code>~/.go-ape/bin</code> and add it to <code>PATH</code>.'],['update','Update <code>go-ape</code> to the latest (or <code>--version</code>) GitHub release.'],['uninstall','Remove <code>go-ape</code>, its <code>PATH</code> entry, and cached fast-loader.'],['install-loader','Put the small loader in place ahead of time.'],['install-binfmt','Let Linux open these files without a shell.'],['uninstall-binfmt','Undo that.'],['help','Show help for any command, or machine-readable <code>--json</code> / <code>--platforms-json</code>.'],['version','Print the version.']].map(([a,b])=>`<tr><td><code>${a}</code></td><td>${b}</td></tr>`).join('');
+const FL=[['-o, --output','file','Where to write the result. Named after your package if you skip it.'],['--os','list','windows, darwin, linux, freebsd, netbsd, openbsd, bios. Or default, unix, all.'],['--arch','list','amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64. Or default, or all (amd64, arm64, riscv64).'],['--targets','list','Exact os/arch pairs, or presets: default (6), unix (4), all (14 + bios), max (all 28). Mutually exclusive with --os/--arch.'],['-t, --target','os/arch=path','(pack) Add a pre-built executable. Shorthand --<os>-<arch> <path> also works.'],['--compress','mode','cape (default, CAPE v4), zstd, lzma, gzip or none.'],['--level','fast|default|best','CAPE compression effort (1=fast ~3× quicker builds, 2=default 1-wave, 3=best 2-wave).'],['--fast','','Shorthand for --level fast.'],['--reproducible','','Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps).'],['--json','','(build/inspect/help) Emit machine-readable JSON output.'],['--asset','[zip=]file','Put an extra file inside. Repeat for more.'],['--asset-dir','[zip=]dir','Recursively bundle all regular files from a directory. Repeat for more.'],['--metadata','k=v','Attach a note to the file. Repeat for more.'],['--tinygo','','Build with TinyGo instead of Go.'],['--cgo','','Enable CGO_ENABLED=1 (automatically uses zig cc for Linux/Windows cross-targets).'],['--fast-windows','','Store the Windows build as is, so it starts right away. Bigger file.'],['--no-wine-escape','','Disable automatic Wine-to-/bin/sh handoff in the Windows loader (override at runtime with GOAPE_NO_WINE_ESCAPE=1).'],['--auto-assimilate','','Swap the file for the native build on its first macOS, Linux or BSD run.'],['--no-loader','','Unpack to a cache folder with a plain script instead of the small loader.'],['--no-control-flags','','Turn off --assimilate and --go-ape-info in the finished file.'],['--keep-symbols','','Keep debug symbols. They are stripped by default.'],['--bios','','Make the file bootable on an old PC.'],['--bios-message','text','What it says when it boots.'],['--bios-code','file','Your own boot code.'],['--key','file','(sign) Ed25519 private key file (or hex/base64).'],['--pubkey','file','(verify) Ed25519 public key file (or hex/base64) to verify whole-file signature.'],['--format','cyclonedx|spdx','(sbom) SBOM output format (default cyclonedx).'],['-n, --runs','n','(bench) Number of timed runs (default 10).'],['--warmup','n','(bench) Number of untimed warmup runs (default 2).'],['--version / --check','tag','(update) Pin a version or check for updates without installing.'],['--keep-cache','','(uninstall) Keep ~/.cache/go-ape when removing go-ape.'],['-j, --jobs','n','How many builds to run at once.'],['-v','','Say more while building.']];
 $('#flags').innerHTML=FL.map(([a,b,c])=>`<div class="flag"><code>${a}</code>${b?`<small>${b}</small>`:''}<p>${c}</p></div>`).join('');
 $('#flagq').oninput=e=>{const q=e.target.value.trim().toLowerCase();let n=0;$$('.flag').forEach(f=>{f.hidden=!f.textContent.toLowerCase().includes(q);n+=!f.hidden});$('#noflag').hidden=n>0};
 
-/* what's inside: sizes from go-ape inspect on hello.com, built with v0.2.0 */
-const IN=[['the rest',118,'#e6edf2','The loaders, the Windows start of the file, and the zip listing.'],['windows/amd64',223.1,'#8fd8ec','Saved as differences from <code>linux/amd64</code>.',4],['darwin/amd64',200.2,'#ffb27a','Saved as differences from <code>linux/amd64</code>.',4],['darwin/arm64',569.7,'#cb773b','Stored whole. The others build on this one.'],['linux/amd64',522.7,'#ffd84a','Different chip, so it shares less with <code>darwin/arm64</code>. Windows and Intel Macs build on this one.',3],['linux/arm64',151.7,'#ffeca3','Saved as differences from <code>darwin/arm64</code>.',3]];
+/* what's inside: sizes from go-ape inspect on hello.com (6-target CAPE v4, 1.82 MiB) */
+const IN=[['the rest',170.6,'#e6edf2','The loaders, the Windows start of the file, and the zip listing.'],['windows/amd64',220.8,'#8fd8ec','Saved as differences from <code>linux/amd64</code>.',5],['windows/arm64',195.5,'#5ec4e2','Saved as differences from <code>darwin/arm64</code>.',4],['darwin/amd64',171.0,'#ffb27a','Saved as differences from <code>linux/amd64</code>.',5],['darwin/arm64',528.4,'#cb773b','Stored whole. The others build on this one.'],['linux/amd64',449.7,'#ffd84a','Different chip, so it shares less with <code>darwin/arm64</code>. Windows and Intel Macs build on this one.',4],['linux/arm64',127.8,'#ffeca3','Saved as differences from <code>darwin/arm64</code>.',4]];
 const tot=IN.reduce((a,x)=>a+x[1],0);
 $('#strip').innerHTML=IN.map((x,i)=>`<button data-i="${i}" aria-label="${x[0]}" style="--s:${x[1]/tot*100}%;width:${x[1]/tot*100}%;background-color:${x[2]}">${x[0].replace('/','<i></i><br>')}</button>`).join('');
-const look=i=>{$$('#strip button').forEach((b,j)=>{b.setAttribute('aria-pressed',i==j);b.classList.toggle('from',IN[i][4]===j)});$('#say').innerHTML=`<b>${IN[i][0]}</b>, ${i?IN[i][1]:'about '+IN[i][1]} KiB<br>${IN[i][3]}`};
-$('#strip').onclick=e=>{const b=e.target.closest('button');if(b)look(+b.dataset.i)};look(3);
+const look=i=>{$$('#strip button').forEach((b,j)=>{b.setAttribute('aria-pressed',i==j);b.classList.toggle('from',IN[i][4]===j)});$('#say').innerHTML=`<b>${IN[i][0]}</b>, ${i?IN[i][1]:'about '+Math.round(IN[i][1])} KiB<br>${IN[i][3]}`};
+$('#strip').onclick=e=>{const b=e.target.closest('button');if(b)look(+b.dataset.i)};look(4);
 
 /* pages */
 $('#nav').innerHTML=NAV.map(([g,l])=>`<h4>${g}</h4>`+l.map(i=>`<a href="#${i}">${name(i)}</a>`).join('')).join('');

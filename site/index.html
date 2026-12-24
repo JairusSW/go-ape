@@ -120,12 +120,12 @@
 
 <section class="wrap">
   <h2>Smaller than you'd think</h2>
-  <p>Five platforms in one file usually take far less room than five separate builds. Sometimes less than just one.</p>
+  <p>Six platforms in one file usually take far less room than six separate builds. Sometimes less than just one.</p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/size-dark.svg">
-    <img src="img/size-light.svg" alt="HTTP server: 30.5 MiB as 5 normal builds, 5.2 MiB as one go-ape file. Small CLI: 7.6 MiB as 5 normal builds, 1.6 MiB as one go-ape file." width="880" height="242">
+    <img src="img/size-light.svg" alt="HTTP server: 37.4 MiB as 6 normal builds, 5.5 MiB as one go-ape file. Small CLI: 9.1 MiB as 6 normal builds, 1.8 MiB as one go-ape file." width="880" height="242">
   </picture>
-  <p class="note">Windows, macOS and Linux builds with symbols stripped. Normal builds are uncompressed; the go-ape file uses <code>--compress lzma</code>.</p>
+  <p class="note">Windows, macOS and Linux (<code>amd64</code> &amp; <code>arm64</code>) builds with symbols stripped. Normal builds are uncompressed; the go-ape file uses <code>cape</code> (CAPE v4, the default).</p>
 </section>
 
 <section class="wrap">
@@ -133,19 +133,19 @@
   <p>Only one build is stored whole. The rest reuse what they can from it or from each other, so most extra platforms cost very little.</p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/inside-dark.svg">
-    <img src="img/inside-light.svg" alt="What is inside the 1.74 MiB hello.com file: one block per platform, plus loaders and zip data" width="880" height="134">
+    <img src="img/inside-light.svg" alt="What is inside the 1.82 MiB hello.com file: six platform blocks (Windows, macOS, Linux on amd64 and arm64), plus loaders and zip data" width="880" height="134">
   </picture>
-  <p>It's also a zip file. Bundle assets in with <code>--asset</code> and read them back from any OS.</p>
+  <p>It's also a zip file. Bundle files or directories with <code>--asset</code> / <code>--asset-dir</code> and read them back from any OS.</p>
 </section>
 
 <section class="wrap" id="speed">
   <h2>Pick your trade-off</h2>
-  <p>Up and to the right is better. <code>cape</code>, the default, pairs <code>lzma</code>-class file sizes with <code>zstd</code>-class startup speed (~2.6–3× faster than <code>lzma</code>).</p>
+  <p>Up and to the right is better. <code>cape</code> (CAPE v4, the default) beats <code>lzma</code> on file size while starting ~2–3× faster.</p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/startup-dark.svg">
     <img src="img/startup-light.svg" alt="Startup time against file size averaged across 0–5 MiB and 5–10 MiB Go workloads for native, cape, zstd, lzma, gzip and uncompressed builds." width="880" height="490">
   </picture>
-  <p class="note">Averaged across representative 0–5 MiB and 5–10 MiB Go workloads on Apple Silicon, launched from the shell. The native build covers one platform; each go-ape file covers five.</p>
+  <p class="note">Averaged across representative 0–5 MiB and 5–10 MiB Go workloads on Apple Silicon, launched from the shell. The native build covers one platform; each go-ape file covers six.</p>
 </section>
 
 <section class="wrap" id="platforms">

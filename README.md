@@ -108,11 +108,11 @@ Run the exact same file everywhere:
 
 ## How it works
 
-Here's `hello.com` from above, all 1.74 MiB of it. Only the macOS `arm64` build is stored whole. The others reuse what they can from it or from each other, so most of them take up much less room.
+Here's `hello.com` from above, all 1.82 MiB of it (6 platforms). Only the macOS `arm64` build is stored whole. The others reuse what they can from it or from each other, so most of them take up much less room.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/inside-dark.svg">
-  <img src=".github/images/readme/inside-light.svg" alt="What is inside the 1.74 MiB hello.com file: Windows amd64 223 KiB, macOS arm64 570 KiB, macOS amd64 200 KiB, Linux amd64 523 KiB, Linux arm64 152 KiB, plus loaders and zip data" width="100%">
+  <img src=".github/images/readme/inside-light.svg" alt="What is inside the 1.82 MiB hello.com file: Windows amd64 221 KiB, Windows arm64 195 KiB, macOS arm64 528 KiB, macOS amd64 171 KiB, Linux amd64 450 KiB, Linux arm64 128 KiB, plus loaders and zip data" width="100%">
 </picture>
 
 When running, the OS reads the header, selects the proper operating system and arch combo, drops that into memory, and runs it! With `--auto-assimilate` (or `--assimilate`), it extracts the underlying native executable and replaces itself, so later launches are *fully native*!
@@ -120,16 +120,17 @@ When running, the OS reads the header, selects the proper operating system and a
 <details>
 <summary><b>File layout & technical breakdown</b></summary>
 
-Inside the `1.74 MiB` (`1,828,277` bytes) 5-platform `hello.com` APE (v0.2.0, default `--compress cape`):
+Inside the `1.82 MiB` (`1,908,546` bytes) 6-platform `hello.com` APE (default `--compress cape`, CAPE v4):
 
 | Component | Stored Size | Storage |
 | --- | ---: | --- |
-| `windows/amd64` | `223 KiB` (`228,407 B`) | EXDiff from `linux/amd64` + BCJ + CAPE |
-| `darwin/arm64` | `570 KiB` (`583,366 B`) | Depth-0 root (BCJ + CAPE) |
-| `darwin/amd64` | `200 KiB` (`204,990 B`) | EXDiff from `linux/amd64` + BCJ + CAPE |
-| `linux/amd64` | `523 KiB` (`535,285 B`) | `amd64` root (BCJ + CAPE, with `darwin/arm64` as its dictionary) |
-| `linux/arm64` | `152 KiB` (`155,375 B`) | EXDiff from `darwin/arm64` + BCJ + CAPE |
-| Native loaders + headers + PKZIP metadata | `~118 KiB` (`120,854 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
+| `windows/amd64` | `221 KiB` (`226,062 B`) | EXDiff from `linux/amd64` + BCJ + `gopcln4` + CAPE v4 |
+| `windows/arm64` | `195 KiB` (`200,171 B`) | EXDiff from `darwin/arm64` + BCJ + `gopcln4` + CAPE v4 |
+| `darwin/arm64` | `528 KiB` (`541,089 B`) | Depth-0 root (`bcj-arm64+gopcln4` + CAPE v4) |
+| `darwin/amd64` | `171 KiB` (`175,150 B`) | EXDiff from `linux/amd64` + BCJ + `gopcln4` + CAPE v4 |
+| `linux/amd64` | `450 KiB` (`460,501 B`) | `amd64` root (`bcj-x86+gopcln4` + CAPE v4, dict=`darwin/arm64`) |
+| `linux/arm64` | `128 KiB` (`130,846 B`) | EXDiff from `darwin/arm64` + BCJ + `gopcln4` + CAPE v4 |
+| Native loaders + headers + PKZIP metadata | `~171 KiB` (`174,727 B`) | Stub, PE64 loader, gzipped Unix loaders, `.go-ape/manifest.json` |
 
 Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
 
@@ -155,31 +156,31 @@ Up and to the right is better. CAPE is a custom-built compression algorithm made
 <details>
 <summary><b>Benchmark numbers (size & startup)</b></summary>
 
-Averaged across representative 5-platform Go APEs (`windows/amd64`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone `darwin/arm64` native builds (0–5 MiB: 5 workloads from 1.5–4.7 MiB native; 5–10 MiB: 4 HTTP/network workloads from 5.7–6.4 MiB native; cold-start payload disk writes: `0 B` across native loaders):
+Averaged across representative 6-platform Go APEs (`windows/{amd64,arm64}`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone `darwin/arm64` native builds (0–5 MiB: 5 workloads from 1.5–3.9 MiB native; 5–10 MiB: 4 HTTP/network/CLI workloads from 6.0–8.6 MiB native; cold-start payload disk writes: `0 B` across native loaders):
 
-#### Startup time & 5-platform APE size (workload averages)
+#### Startup time & 6-platform APE size (workload averages)
 
 | Bucket | Mode | Avg Startup | Avg Size |
 | --- | --- | ---: | ---: |
-| **0–5 MiB** | `native` (`darwin/arm64`) | `3.15 ms` | `2.56 MiB` (`2,681,928 B`) |
-| **0–5 MiB** | `none` / uncompressed (5 targets) | `6.29 ms` | `13.34 MiB` (`13,989,700 B`) |
-| **0–5 MiB** | `zstd` (5 targets) | `6.69 ms` | `3.29 MiB` (`3,448,195 B`) |
-| **0–5 MiB** | `cape` (5 targets, default) | `7.55 ms` | `2.57 MiB` (`2,690,464 B`) |
-| **0–5 MiB** | `gzip` (5 targets) | `7.66 ms` | `7.40 MiB` (`7,764,085 B`) |
-| **0–5 MiB** | `lzma` (5 targets) | `19.18 ms` | `2.57 MiB` (`2,698,426 B`) |
-| **5–10 MiB** | `native` (`darwin/arm64`) | `5.41 ms` | `6.00 MiB` (`6,287,194 B`) |
-| **5–10 MiB** | `none` / uncompressed (5 targets) | `9.37 ms` | `31.14 MiB` (`32,653,759 B`) |
-| **5–10 MiB** | `cape` (5 targets, default) | `10.98 ms` | `5.20 MiB` (`5,449,731 B`) |
-| **5–10 MiB** | `zstd` (5 targets) | `11.42 ms` | `6.61 MiB` (`6,932,332 B`) |
-| **5–10 MiB** | `gzip` (5 targets) | `11.53 ms` | `16.89 MiB` (`17,714,660 B`) |
-| **5–10 MiB** | `lzma` (5 targets) | `32.23 ms` | `5.20 MiB` (`5,452,911 B`) |
+| **0–5 MiB** | `native` (`darwin/arm64`) | `3.13 ms` | `2.29 MiB` (`2,397,333 B`) |
+| **0–5 MiB** | `gzip` (6 targets, warm cache) | `6.15 ms` | `7.42 MiB` (`7,782,047 B`) |
+| **0–5 MiB** | `none` / uncompressed (6 targets) | `6.67 ms` | `14.21 MiB` (`14,900,899 B`) |
+| **0–5 MiB** | `zstd` (6 targets) | `7.24 ms` | `3.21 MiB` (`3,364,995 B`) |
+| **0–5 MiB** | **`cape` (6 targets, default)** | `8.75 ms` | `2.42 MiB` (`2,535,541 B`) |
+| **0–5 MiB** | `lzma` (6 targets) | `16.47 ms` | `2.47 MiB` (`2,590,423 B`) |
+| **5–10 MiB** | `native` (`darwin/arm64`) | `5.14 ms` | `6.78 MiB` (`7,110,410 B`) |
+| **5–10 MiB** | `gzip` (6 targets, warm cache) | `8.51 ms` | `22.49 MiB` (`23,578,939 B`) |
+| **5–10 MiB** | `zstd` (6 targets) | `11.40 ms` | `8.22 MiB` (`8,616,440 B`) |
+| **5–10 MiB** | `none` / uncompressed (6 targets) | `12.53 ms` | `42.14 MiB` (`44,185,297 B`) |
+| **5–10 MiB** | **`cape` (6 targets, default)** | `13.15 ms` | `6.10 MiB` (`6,397,243 B`) |
+| **5–10 MiB** | `lzma` (6 targets) | `42.60 ms` | `6.55 MiB` (`6,868,268 B`) |
 
-#### Standalone native binary sizes vs. single 5-platform `lzma` APE
+#### Standalone native binary sizes vs. single 6-platform `cape` (CAPE v4) APE
 
-| Workload | `windows/amd64` | `darwin/arm64` | `darwin/amd64` | `linux/amd64` | `linux/arm64` | 5-Target APE (`lzma`) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Small CLI** | `1.58 MiB` | `1.50 MiB` | `1.55 MiB` | `1.44 MiB` | `1.50 MiB` | **`1.63 MiB`** |
-| **HTTP server** | `6.38 MiB` | `5.89 MiB` | `6.34 MiB` | `6.18 MiB` | `5.75 MiB` | **`5.22 MiB`** |
+| Workload | `windows/amd64` | `windows/arm64` | `darwin/arm64` | `darwin/amd64` | `linux/amd64` | `linux/arm64` | 6-Target APE (`cape`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Small CLI** | `1.58 MiB` | `1.50 MiB` | `1.50 MiB` | `1.55 MiB` | `1.45 MiB` | `1.50 MiB` | **`1.82 MiB`** |
+| **HTTP server** | `6.59 MiB` | `5.96 MiB` | `6.04 MiB` | `6.54 MiB` | `6.39 MiB` | `5.88 MiB` | **`5.47 MiB`** |
 
 </details>
 

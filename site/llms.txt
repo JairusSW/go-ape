@@ -10,14 +10,14 @@ Hey there!
 
 Default builds pack **6 flagship targets** (`windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) using **`cape`** (CAPE v4, default) — a custom executable-oriented codec combining 4-stream LUT Huffman, LZ77 + repeat offsets, Go-structure-aware `gopcln4` (phase-accurate `pctab` kind-splitting + columnar `_func`), `GRLC` Go-symbol-relocating `EXDiff`, ARM64/x86-64 BCJ, and optional 2-wave cross-frame dictionaries (`--level best`). CAPE v4 beats `lzma` in binary size at ~3× faster startup, and a 6-platform `.com` is often **smaller than a single native build**.
 
-| Mode | Best For | 0–5 MiB Avg (macOS) | 5–10 MiB Avg (macOS) |
+| Mode | Best For | 0–5 MiB Avg (macOS, 6 targets) | 5–10 MiB Avg (macOS, 6 targets) |
 | --- | --- | ---: | ---: |
-| `native` (1 target) | Baseline | `3.15 ms` · `2.56 MiB` | `5.41 ms` · `6.00 MiB` |
-| **`cape` (default)** | Smallest + fast startup | `7.55 ms` · `2.57 MiB` | `10.98 ms` · `5.20 MiB` |
-| `zstd` | Slightly faster start on small CLIs | `6.69 ms` · `3.29 MiB` | `11.42 ms` · `6.61 MiB` |
-| `lzma` | Standard LZMA1 format | `19.18 ms` · `2.57 MiB` | `32.23 ms` · `5.20 MiB` |
-| `gzip` | Plain POSIX `gzip` fallback | `7.66 ms` · `7.40 MiB` | `11.53 ms` · `16.89 MiB` |
-| `none` | Zero decompression / zero-copy `mmap` | `6.29 ms` · `13.34 MiB` | `9.37 ms` · `31.14 MiB` |
+| `native` (1 target) | Baseline | `3.13 ms` · `2.29 MiB` | `5.14 ms` · `6.78 MiB` |
+| **`cape` (default)** | Smallest + fast startup | `8.75 ms` · `2.42 MiB` | `13.15 ms` · `6.10 MiB` |
+| `zstd` | Slightly faster start | `7.24 ms` · `3.21 MiB` | `11.40 ms` · `8.22 MiB` |
+| `lzma` | Standard LZMA1 format | `16.47 ms` · `2.47 MiB` | `42.60 ms` · `6.55 MiB` |
+| `gzip` | Plain POSIX `gzip` (warm disk cache) | `6.15 ms` · `7.42 MiB` | `8.51 ms` · `22.49 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `6.67 ms` · `14.21 MiB` | `12.53 ms` · `42.14 MiB` |
 
 ## Supported Platforms (28 Targets, All Fit in One `.com`)
 

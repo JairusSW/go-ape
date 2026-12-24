@@ -262,6 +262,11 @@ def size(name, t):
 def startup(name, t):
     """Quadrants: right is faster, up is smaller. Both axes are linear and hit zero at the top-right corner."""
     side, top = 408, 44
+    light = name.endswith('light')
+    dots = (dict(native='#6e7781', cape='#d96b1f', zstd='#0969da', lzma='#8250df', gzip='#1a7f37', uncompressed='#cf222e')
+            if light else
+            dict(native='#8b949e', cape='#f0883e', zstd='#58a6ff', lzma='#bc8cff', gzip='#3fb950', uncompressed='#f85149'))
+    stroke = '#ffffff' if light else '#0d1117'
     s, alt = '', []
     for k, p in enumerate(D['startup']['programs']):
         x0 = 34 + k * (side + 28)
@@ -275,23 +280,21 @@ def startup(name, t):
             mib = q['bytes'] / MIB
             x = x0 + side * (1 - q['ms'] / p['max_ms'])
             y = top + side * mib / p['max_mib']
-            if q['name'] == 'native':
-                s += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="9" fill="{t["dim"]}"/>'
-            else:
-                s += f'<use href="#b" transform="translate({x - 13.5:.1f} {y - 15:.1f}) scale(3)"/>'
-            tx, ty, anchor = {'above': (min(max(x, x0 + 66), x0 + side - 62), y - 36, 'middle'),
-                              'below': (min(max(x, x0 + 66), x0 + side - 62), y + 34, 'middle'),
-                              'left': (x - 22, y - 16, 'end'), 'right': (x + 22, y - 3, 'start')}[q['label']]
+            r = 9.5 if q['name'] == 'cape' else 8.5
+            s += f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{r:g}" fill="{dots[q["name"]]}" stroke="{stroke}" stroke-width="2"/>'
+            tx = min(max(x + q.get('dx', 0), x0 + 54), x0 + side - 54)
+            ty = y + q.get('dy', -30)
+            anchor = q.get('anchor', 'middle')
             ms = int(q['ms'] * 10 + .5 + 1e-9) / 10
-            s += text(tx, ty, q['name'], t['ink'], 17, anchor, 600)
-            s += text(tx, ty + 18, f'{ms} ms, {mib:.1f} MiB', t['dim'], 14, anchor)
+            s += text(tx, ty, q['name'], t['ink'], 16, anchor, 600)
+            s += text(tx, ty + 17, f'{ms} ms, {mib:.1f} MiB', t['dim'], 13.5, anchor)
             alt.append(f'{p["name"]} {q["name"]} {ms} ms, {mib:.1f} MiB')
         s += text(x0 + half / 2, top + side + 26, 'slower start', t['dim'], 17, 'middle')
         s += text(x0 + half * 1.5, top + side + 26, 'faster start', t['dim'], 17, 'middle')
     for yy, w in ((top + side * .25, 'smaller file'), (top + side * .75, 'bigger file')):
         s += text(0, 0, w, t['dim'], 17, 'middle', extra=f' transform="translate(22 {yy:g}) rotate(-90)"')
-    save(name, top + side + 38, 'Startup time against file size. ' + '; '.join(alt), s,
-         defs=f'<radialGradient id="glow" cx="1" cy="0" r="1"><stop offset="0" stop-color="#ffd84a" stop-opacity="{.4 if name.endswith("light") else .16}"/>'
+    save(name, top + side + 38, 'Startup time against file size (workload averages). ' + '; '.join(alt), s,
+         defs=f'<radialGradient id="glow" cx="1" cy="0" r="1"><stop offset="0" stop-color="#ffd84a" stop-opacity="{.4 if light else .22}"/>'
               f'<stop offset="1" stop-color="#ffd84a" stop-opacity="0"/></radialGradient>')
 
 
