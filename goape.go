@@ -58,12 +58,12 @@ type (
 
 // Payload compression modes for APE payloads.
 const (
-	// Zstd compresses payloads with Zstd + EXDiff + BCJ, decompressed
-	// directly into RAM by go-ape's native SIMD loaders (default; fast startup).
-	Zstd Compression = ape.CompressionZstd
 	// Cape compresses payloads with go-ape's custom executable-oriented CAPE
-	// (4-way rANS + LZ + EXDiff + BCJ) codec for smaller binaries than LZMA and 1+ GB/s decode.
+	// (4-way rANS + LZ + EXDiff + BCJ) codec for smaller binaries than LZMA and 1+ GB/s decode (default).
 	Cape Compression = ape.CompressionCape
+	// Zstd compresses payloads with Zstd + EXDiff + BCJ, decompressed
+	// directly into RAM by go-ape's native SIMD loaders.
+	Zstd Compression = ape.CompressionZstd
 	// LZMA compresses payloads with 4-frame parallel LZMA1 + EXDiff + BCJ,
 	// decompressed directly into RAM by tiny (~9-35 KiB) native loaders.
 	LZMA Compression = ape.CompressionLZMA

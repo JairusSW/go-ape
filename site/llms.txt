@@ -1,0 +1,36 @@
+# go-ape
+
+> Build-once, run-anywhere Actually Portable Executables (APE) for Go and TinyGo. One `.com` file runs natively on Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD, and IBM PC BIOS.
+
+`go-ape` compiles Go or TinyGo programs (or packs pre-built binaries from Rust, Zig, C, or CGO) into a single polyglot `.com` executable compressed with CAPE (default), Zstd, LZMA, Gzip, or uncompressed. Default builds include 6 targets (`windows/{amd64,arm64}`, `darwin/{amd64,arm64}`, `linux/{amd64,arm64}`), and up to all 28 supported targets fit in a single `.com`.
+
+## Quick Install
+
+- Go (`go run`, recommended): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
+- macOS / Linux (`curl`): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh`
+- Windows (`irm`): `irm https://go-ape.jairus.dev/install.ps1 | iex`
+- Classic `go install`: `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
+
+## Full Context & Machine-Readable Specs
+
+- [Full Documentation (single Markdown file)](https://go-ape.jairus.dev/llms-full.txt): Complete reference, guides, CGO tutorial, Go API, CLI schema, benchmarks, and troubleshooting
+- [Platform Matrix (JSON)](https://go-ape.jairus.dev/docs/platforms.json): All 28 targets, presets, native loader support, and in-memory vs disk-cache behavior
+- [CLI Reference (JSON)](https://go-ape.jairus.dev/docs/cli.json): Structured commands, flags, defaults, and examples
+
+## Individual Documentation Pages (Markdown)
+
+- [Getting Started & Installation](https://go-ape.jairus.dev/docs/getting-started.md): Install, build `hello.com`, run everywhere, bundle assets with `zipfs`
+- [Platforms & Target Selection](https://go-ape.jairus.dev/docs/platforms.md): All 28 OS/arch targets, presets, Windows x64 + ARM64, BIOS MBR
+- [Using CGO](https://go-ape.jairus.dev/docs/cgo.md): Native per-OS builds + `go-ape pack`, GitHub Actions matrix, `zig cc`, musl static vs glibc, runtime details
+- [CLI Reference](https://go-ape.jairus.dev/docs/cli.md): Every subcommand, flag, default, runtime control flag, and `inspect --json` schema
+- [Go Library & zipfs API](https://go-ape.jairus.dev/docs/api.md): `goape.Build`, `PackFile`, `Inspect`, `Verify`, `Extract`, `OpenZip`, and all option constructors
+- [Compatibility, Security & Troubleshooting](https://go-ape.jairus.dev/docs/compatibility.md): Code signing, Gatekeeper, SmartScreen, `noexec`, `os.Executable()`, containers, security model, and common errors
+
+## Interactive Web Docs & Source
+
+- [Homepage](https://go-ape.jairus.dev/)
+- [Interactive Docs](https://go-ape.jairus.dev/docs/)
+- [GitHub Repository](https://github.com/JairusSW/go-ape)
+- [GitHub Releases](https://github.com/JairusSW/go-ape/releases)
+- [Go Package Docs (pkg.go.dev)](https://pkg.go.dev/github.com/JairusSW/go-ape)
+- [Changelog](https://github.com/JairusSW/go-ape/blob/main/CHANGELOG.md)

@@ -26,7 +26,7 @@
 
 * **100% Go & TinyGo compatible.** Your existing `go` code and standard library *just work*!
 * **Tiny multi-platform binaries.** They can oftentimes be *smaller* than native, one-platform builds!
-* **Zero-disk-write in-memory execution.** All platforms decode and map payloads directly into RAM with _0 bytes_ written to disk!
+* **In-memory execution on flagship platforms.** macOS, Linux, FreeBSD (`amd64`/`arm64`), and Windows x64 (plus single-target Windows ARM64) decode and map payloads directly into RAM with _0 payload bytes_ written to disk (dual-Windows ARM64 handoff and POSIX shell fallback cache to disk).
 * **Built-in `/zip` virtual filesystem.** Every `.com` binary is also a valid PKZIP archive. This lets you bundle assets and read them from any OS.
 * **Drop-in CLI & 1-line Go API.** Swap `go build` for `go-ape build`, pack binaries from any compiler with `go-ape pack`, or embed `goape.Build(...)` in your own toolchain.
 
@@ -39,15 +39,23 @@
 
 ## Install
 
-**macOS & Linux** (installs to `~/.go-ape/bin` and adds to `PATH`):
+**With Go (recommended)** — installs into `~/.go-ape/bin` (or `%USERPROFILE%\.go-ape\bin` on Windows) and adds it to `PATH`:
+
+```sh
+go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
+# Pin a specific version:
+go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
+```
+
+**macOS & Linux** (`curl`, no Go required):
 
 ```sh
 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 # Pin a specific version:
-GOAPE_VERSION=v0.3.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh
 ```
 
-**Windows (PowerShell)** (installs to `%USERPROFILE%\.go-ape\bin` and adds to User `PATH`):
+**Windows (PowerShell)** (`irm`, no Go required):
 
 ```powershell
 irm https://go-ape.jairus.dev/install.ps1 | iex
@@ -55,15 +63,11 @@ irm https://go-ape.jairus.dev/install.ps1 | iex
 $env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```
 
-**With Go** (`go run` installs into `~/.go-ape/bin` and configures `PATH`, or use `go install`):
+**Classic `go install`** (or grab a pre-built archive / universal `go-ape.com` from [GitHub Releases](https://github.com/JairusSW/go-ape/releases)):
 
 ```sh
-go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
-# or classic go install:
 go install github.com/JairusSW/go-ape/cmd/go-ape@latest
 ```
-
-Or download a pre-built release archive (or the universal `go-ape.com` APE itself) from [GitHub Releases](https://github.com/JairusSW/go-ape/releases).
 
 ## Build an executable
 

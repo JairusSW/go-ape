@@ -1,0 +1,30 @@
+# Compatibility, Security Model & Troubleshooting
+
+## Compatibility & Limitations
+
+- **Pure Go vs. CGO:** `go-ape build` sets `CGO_ENABLED=0` by default. Pure Go and TinyGo cross-compile from one machine; CGO programs should be built natively per OS (or via `zig cc`) and joined with `go-ape pack`.
+- **`os.Executable()` behavior:** Under default in-memory loaders, `os.Executable()` may point to the shared loader or an in-memory descriptor rather than a native file on disk. If your program restarts itself via `os.Executable()`, build with `--no-loader` (or use `--auto-assimilate`).
+- **macOS Gatekeeper & Code Signing:** Polyglot `.com` files are not standard signed Mach-O bundles. For CLI / internal / developer distribution, run via terminal (`./app.com`) or clear quarantine (`xattr -d com.apple.quarantine app.com`). For consumer GUI apps requiring Apple Notarization, ship a signed native `.app`/`.pkg` (or extract with `go-ape extract`).
+- **Windows SmartScreen & Antivirus:** Self-extracting PE64 loaders can trigger SmartScreen warnings on unsigned downloads (just like any unsigned `.exe`). Using `--fast-windows` embeds the raw Go PE at offset 0 if you want standard Windows PE structure with zero decompression stub.
+- **Containers & `FROM scratch`:** On Linux, the APE header uses `/bin/sh` to launch the native loader unless `binfmt_misc` is registered. Images like `alpine`, `debian`, and `ubuntu` work out of the box (verified on BusyBox `sh` with no glibc/bash/Go). For `FROM scratch` (no `/bin/sh`), either `go-ape extract app.com linux/amd64` in a multi-stage Dockerfile or register `go-ape install-binfmt` on the host.
+- **`noexec` mounts & read-only filesystems:** On Unix, the tiny shared loader (`~25 KiB`) is bootstrapped once into `$GOAPE_CACHE_DIR` (`$XDG_CACHE_HOME/go-ape` or `~/.cache/go-ape`, falling back to `$TMPDIR/.go-ape-$UID`). If `/tmp` or `~/.cache` is mounted `noexec`, point `GOAPE_CACHE_DIR` to an executable directory (or pre-install with `go-ape install-loader <dir>`).
+
+## Security Model
+
+- **What runs before your code:** On Unix, the POSIX shell stub locates/bootstraps the shared native loader (`~/.cache/go-ape/.go-ape-ldr-3e`), which decodes your target payload in RAM and transfers execution. On Windows, the freestanding PE64 loader at offset 0 decodes and maps the PE in RAM (or caches `#z:wa` to `%LOCALAPPDATA%\go-ape` on dual-Windows ARM64).
+- **Integrity vs. Authenticity:** `go-ape verify` checks PE headers, PKZIP structure, payload byte ranges, and SHA-256 digests against `.go-ape/manifest.json`. This detects corruption/truncation — it is **not** a cryptographic publisher signature. Sign release checksums (e.g. GPG / Sigstore Cosign) when distributing untrusted downloads.
+- **Cache permissions:** Cache directories are created with `umask 077` (`0700`) and binaries are written atomically via temp file + `rename` (`0755`).
+- **Assimilation (`--assimilate` / `--auto-assimilate`):** Atomically replaces the `.com` file in-place with the host's native executable (only when the file is writable and `GOAPE_NO_ASSIMILATE` is unset). Keep an untouched copy if you still need portability.
+
+## Troubleshooting
+
+| Symptom / Error | Likely Cause | Fix |
+| --- | --- | --- |
+| `Permission denied` when running `./app.com` | Missing execute bit, or `$GOAPE_CACHE_DIR` / `/tmp` mounted `noexec` | Run `chmod +x app.com`, or set `GOAPE_CACHE_DIR` to an executable directory |
+| `unsupported <OS> <arch>` (exit 126) | Host target was not included in the build | Check `go-ape inspect app.com` and rebuild with `--targets` / `--os` / `--arch` |
+| `no cache` (exit 126) | Neither `$HOME/.cache` nor `/tmp` is writable | Set `GOAPE_CACHE_DIR=/writable/exec/dir` |
+| macOS Gatekeeper / quarantine block | Downloaded from browser with `com.apple.quarantine` xattr | Run `xattr -d com.apple.quarantine app.com` |
+| Program receives wrong `os.Executable()` | Running via in-memory native loader | Build with `--no-loader` or use `--auto-assimilate` |
+| `--assimilate` or `--go-ape-info` conflicts with app flags | Runtime control flags intercepted by stub | Run with `GOAPE_PASSTHROUGH=1` or build with `--no-control-flags` |
+| `CGO_ENABLED=1` build fails on Windows in GitHub Actions | `CGO_ENABLED=1 go build` is bash syntax, not PowerShell | Use `env: { CGO_ENABLED: "1" }` on the step |
+| `go-ape: unknown subcommand` or missing flag | Older `go-ape` installed on `PATH` | Run `go-ape update` or `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install` |

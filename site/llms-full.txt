@@ -1,0 +1,485 @@
+# go-ape — Complete Documentation (v0.3.0)
+
+> Build-once, run-anywhere Actually Portable Executables (APE) for Go and TinyGo.
+> Index: https://go-ape.jairus.dev/llms.txt | Platforms JSON: https://go-ape.jairus.dev/docs/platforms.json | CLI JSON: https://go-ape.jairus.dev/docs/cli.json
+
+---
+
+# Getting Started with go-ape
+
+`go-ape` compiles Go or TinyGo programs into a single Actually Portable Executable (`.com`) that runs natively on Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD, and optionally IBM PC BIOS.
+
+## Install
+
+**With Go (recommended)** — installs into `~/.go-ape/bin` (or `%USERPROFILE%\.go-ape\bin` on Windows) and adds it to `PATH`:
+
+```sh
+go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
+# Pin a specific version:
+go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
+```
+
+**macOS & Linux (`curl`, no Go required):**
+
+```sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+# Pin a specific version:
+curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh
+```
+
+**Windows (PowerShell, no Go required):**
+
+```powershell
+irm https://go-ape.jairus.dev/install.ps1 | iex
+# Pin a specific version:
+$env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+```
+
+**Classic `go install`:**
+
+```sh
+go install github.com/JairusSW/go-ape/cmd/go-ape@latest
+```
+
+## Build & Run Your First APE
+
+Create `main.go`:
+
+```go
+package main
+
+import (
+	"fmt"
+	"runtime"
+)
+
+func main() {
+	fmt.Printf("hello from go-ape on %s/%s!\n", runtime.GOOS, runtime.GOARCH)
+}
+```
+
+Build into a single `.com` binary (default: 6 targets — `windows/{amd64,arm64}`, `darwin/{amd64,arm64}`, `linux/{amd64,arm64}`; default codec: `cape`):
+
+```sh
+go mod init example.com/hello
+go-ape build -o hello.com .
+go-ape verify hello.com
+```
+
+Run the exact same file on macOS, Linux, or Windows:
+
+```sh
+./hello.com      # macOS / Linux / BSD
+.\hello.com      # Windows
+```
+
+## Bundle Runtime Assets (`zipfs`)
+
+Every `.com` file is also a standard PKZIP archive. Bundle files with `--asset`:
+
+```sh
+go-ape build --asset assets/config.json=./config.json -o app.com .
+```
+
+Read them at runtime from any OS using the zero-dependency `zipfs` package (safe across `os.Chdir`):
+
+```sh
+go get github.com/JairusSW/go-ape
+```
+
+```go
+import (
+	"io/fs"
+
+	"github.com/JairusSW/go-ape/zipfs"
+)
+
+zfs, err := zipfs.Open()
+if err != nil {
+	return err
+}
+defer zfs.Close()
+
+data, err := fs.ReadFile(zfs, "assets/config.json")
+```
+
+## CI/CD Recipe (Pure Go Release)
+
+```yaml
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - run: go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
+      - run: |
+          ~/.go-ape/bin/go-ape build --reproducible -o app.com ./cmd/app
+          ~/.go-ape/bin/go-ape verify app.com
+          ~/.go-ape/bin/go-ape inspect --tree app.com
+```
+
+---
+
+# Platforms & Compression
+
+Machine-readable target matrix: `https://go-ape.jairus.dev/docs/platforms.json`
+
+## Supported OS & Architecture Matrix (28 targets)
+
+| OS | Architectures | Default | Execution Model |
+| --- | --- | --- | --- |
+| **Windows** | `amd64`, `arm64` | `amd64`, `arm64` | In-RAM PE64 loader on x64 (and sole ARM64); dual-Windows ARM64 caches to `%LOCALAPPDATA%\go-ape` and runs natively |
+| **macOS** | `arm64`, `amd64` | `arm64`, `amd64` | Universal Mach-O in-RAM loader (0 payload disk writes) |
+| **Linux** | `amd64`, `arm64`, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64` | `amd64`, `arm64` | In-RAM ELF64 loader on `amd64`/`arm64` (+ `memfd_create` for dynamic ELFs, optional `binfmt_misc`); POSIX sh + gzip cache on other arches |
+| **FreeBSD** | `amd64`, `arm64`, `riscv64`, `386`, `arm` | opt-in | In-RAM ELF64 loader on `amd64`/`arm64`; POSIX sh + gzip cache on other arches |
+| **OpenBSD** | `amd64`, `arm64`, `riscv64`, `386`, `arm` | opt-in | POSIX sh + gzip cache (`$GOAPE_CACHE_DIR`) |
+| **NetBSD** | `amd64`, `arm64`, `386`, `arm` | opt-in | POSIX sh + gzip cache (`$GOAPE_CACHE_DIR`) |
+| **IBM PC BIOS** | `386` (16-bit x86 real-mode MBR, sector 0, `0x55AA`) | opt-in (`--bios`) | Prints custom `--bios-message` or executes custom `--bios-code` |
+
+All **28 targets** fit in a single `.com` file simultaneously via `go-ape`'s automatic two-stage overflow stub (`.go-ape/stub.sh`).
+
+## Exact Preset Semantics
+
+- **Default (`go-ape build` with no target flags):** 6 targets — `windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`.
+- **`--targets unix`:** 4 targets — `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64` (drops Windows `MZ` header for a direct `#!/bin/sh` shebang).
+- **`--targets all`:** 14 targets — the 6 defaults + `linux/riscv64`, `freebsd/{amd64,arm64}`, `openbsd/{amd64,arm64}`, `netbsd/{amd64,arm64}`, and `bios`.
+- **`--arch all`:** selects `amd64,arm64,riscv64` (pass explicit arches for `386,arm,ppc64le,ppc64,s390x,loong64`).
+- **All 28 targets:** pass `--targets windows/amd64,windows/arm64,darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,linux/riscv64,linux/386,linux/arm,linux/ppc64le,linux/ppc64,linux/s390x,linux/loong64,freebsd/amd64,freebsd/arm64,freebsd/riscv64,freebsd/386,freebsd/arm,openbsd/amd64,openbsd/arm64,openbsd/riscv64,openbsd/386,openbsd/arm,netbsd/amd64,netbsd/arm64,netbsd/386,netbsd/arm,bios`.
+
+## Compression Modes & Benchmarks
+
+Default compression is **`cape`** (CAPE v3: 4-way rANS + LZ + EXDiff + BCJ + Go `gopclntab`/`pctab` transforms).
+
+| Mode | Best For | 0–5 MiB Avg (macOS) | 5–10 MiB Avg (macOS) |
+| --- | --- | ---: | ---: |
+| `native` (1 target) | Baseline | `3.15 ms` · `2.56 MiB` | `5.41 ms` · `6.00 MiB` |
+| **`cape` (default)** | Smallest + fast startup | `7.55 ms` · `2.57 MiB` | `10.98 ms` · `5.20 MiB` |
+| `zstd` | Slightly faster start on small CLIs | `6.69 ms` · `3.29 MiB` | `11.42 ms` · `6.61 MiB` |
+| `lzma` | Standard LZMA1 format | `19.18 ms` · `2.57 MiB` | `32.23 ms` · `5.20 MiB` |
+| `gzip` | Plain POSIX `gzip` fallback | `7.66 ms` · `7.40 MiB` | `11.53 ms` · `16.89 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `6.29 ms` · `13.34 MiB` | `9.37 ms` · `31.14 MiB` |
+
+Tune CAPE build speed vs size with `--level`:
+- `--fast` (`--level fast` / `1`): ~3× faster dev builds.
+- `--level default` (`2`): balanced CAPE v3 (default).
+- `--level best` (`3`): deeper chains + extra refinement pass for releases.
+
+---
+
+# Using CGO with go-ape
+
+`go-ape build` sets `CGO_ENABLED=0` by default so pure Go cross-compiles to every OS/architecture from one machine. When your program imports `"C"` (SQLite, DuckDB, SDL, OpenSSL, etc.), use one of two workflows:
+
+1. **Recommended: Native builds per OS (or in CI) + `go-ape pack`** — works for every C library with zero cross-compiler setup.
+2. **Single-machine cross-compilation with `zig cc`** — great for Linux (musl static / glibc) and Windows targets.
+
+*(Tip: If you only need CGO for SQLite or WebAssembly, pure-Go libraries like `modernc.org/sqlite` and [wago](https://wago.sh) let you keep single-command `go-ape build` with zero C toolchains.)*
+
+## Path 1: Native Builds + `go-ape pack`
+
+### 1. Example CGO program (`main.go`)
+
+```go
+package main
+
+/*
+#include <stdint.h>
+int64_t add_in_c(int64_t a, int64_t b) { return a + b; }
+*/
+import "C"
+
+import (
+	"fmt"
+	"runtime"
+)
+
+func main() {
+	fmt.Printf("cgo %s/%s: 20 + 22 = %d\n", runtime.GOOS, runtime.GOARCH, C.add_in_c(20, 22))
+}
+```
+
+### 2. GitHub Actions Native Build Matrix + Pack
+
+Note: Always use `env: { CGO_ENABLED: "1" }` (not inline `CGO_ENABLED=1 go build`) so the step works in Windows PowerShell as well as Linux/macOS shells.
+
+```yaml
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest,  out: app-linux-amd64 }
+          - { os: macos-latest,   out: app-darwin-arm64 }
+          - { os: windows-latest, out: app-windows-amd64.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.24" }
+      - env:
+          CGO_ENABLED: "1"
+        run: go build -trimpath -ldflags="-s -w" -o "${{ matrix.out }}" .
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.out }}", path: "${{ matrix.out }}" }
+
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+      - run: |
+          ~/.go-ape/bin/go-ape pack -o app.com \
+            --windows-amd64 dist/app-windows-amd64.exe \
+            --linux-amd64 dist/app-linux-amd64 \
+            --darwin-arm64 dist/app-darwin-arm64
+          ~/.go-ape/bin/go-ape verify app.com
+```
+
+## Path 2: Single-Machine Cross-Compile with `zig cc`
+
+```sh
+# Static musl Linux binaries (portable across Alpine, Debian, RHEL, NixOS)
+CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+  CC="zig cc -target x86_64-linux-musl" \
+  go build -trimpath -ldflags="-s -w -linkmode external -extldflags -static" -o dist/app-linux-amd64 .
+
+CGO_ENABLED=1 GOOS=linux GOARCH=arm64 \
+  CC="zig cc -target aarch64-linux-musl" \
+  go build -trimpath -ldflags="-s -w -linkmode external -extldflags -static" -o dist/app-linux-arm64 .
+
+# Windows amd64 from macOS or Linux
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 \
+  CC="zig cc -target x86_64-windows-gnu" \
+  go build -trimpath -ldflags="-s -w" -o dist/app-windows-amd64.exe .
+```
+
+Or drive per-target `CGO_ENABLED=1` and `CC` from Go via `builder.Options.TargetEnv`:
+
+```go
+res, err := builder.Build(ctx, builder.Options{
+	Output: "app.com",
+	Targets: []ape.Target{
+		{OS: "linux", Arch: "amd64"},
+		{OS: "windows", Arch: "amd64"},
+	},
+	TargetEnv: func(t ape.Target) ([]string, error) {
+		switch t.String() {
+		case "linux/amd64":
+			return []string{"CGO_ENABLED=1", "CC=zig cc -target x86_64-linux-musl"}, nil
+		case "windows/amd64":
+			return []string{"CGO_ENABLED=1", "CC=zig cc -target x86_64-windows-gnu"}, nil
+		default:
+			return nil, nil
+		}
+	},
+})
+```
+
+*(For macOS CGO targets, build on macOS with Xcode Command Line Tools since Apple's SDK isn't redistributable with Zig.)*
+
+## Runtime Details & Gotchas
+
+- **Linux dynamic linking (glibc):** Dynamically linked ELFs (`PT_INTERP`) automatically take `go-ape`'s `memfd_create` + `execveat` path (zero payload disk writes). For distro-independent portability across older glibc or musl/Alpine, link statically with musl.
+- **macOS frameworks & dylibs:** The in-memory Mach-O loader resolves system dylibs and chained fixups. If your C library loads companion `.dylib` files via `@executable_path`, pack with `--no-loader`.
+- **Windows DLLs:** System DLLs (`kernel32`, `msvcrt`, `ws2_32`, etc.) are resolved automatically by the PE64 loader's IAT resolver. Statically link third-party `.a`/`.lib` libraries so the `.com` remains self-contained.
+
+---
+
+# CLI Reference
+
+Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json`
+
+## Subcommands
+
+| Command | Usage | Description |
+| --- | --- | --- |
+| `build` | `go-ape build [flags] [packages]` | Compile Go/TinyGo packages into one `.com` binary (forwards standard `go build` flags) |
+| `pack` | `go-ape pack -o <file> [flags] (--target os/arch=path \| --<os>-<arch> path)...` | Pack pre-built binaries from any compiler into one `.com` binary |
+| `inspect` | `go-ape inspect [--tree\|--json] <file>` | Inspect embedded targets, delta tree (`--tree`), or raw manifest JSON (`--json`) |
+| `verify` | `go-ape verify <file>` | Verify PE headers, BIOS MBR, PKZIP integrity, offsets, and SHA-256 digests |
+| `extract` | `go-ape extract <file> <os/arch> [-o <out>]` | Extract one native platform binary |
+| `bench` | `go-ape bench [-n <runs>] [--warmup <n>] <file> [-- <args...>]` | Benchmark warm startup of an APE vs. its extracted native binary |
+| `install` | `go-ape install [--dir <path>] [--no-path]` | Install `go-ape` into `~/.go-ape/bin`, configure `PATH`, pre-warm fast-loader |
+| `update` | `go-ape update [--version <vX.Y.Z>] [--dir <path>] [--check]` | Self-update from GitHub Releases with SHA-256 verification |
+| `uninstall` | `go-ape uninstall [--dir <path>] [--keep-cache]` | Remove `go-ape`, clean `PATH` entry, clear fast-loader cache |
+| `install-loader` | `go-ape install-loader [cache-dir]` | Pre-install the shared native fast-loader on this host |
+| `install-binfmt` | `sudo go-ape install-binfmt [loader-path]` | Register native loader with Linux `binfmt_misc` (eliminates `/bin/sh` overhead) |
+| `uninstall-binfmt` | `sudo go-ape uninstall-binfmt` | Unregister `go-ape` from Linux `binfmt_misc` |
+| `version` | `go-ape version` | Print `go-ape` version and format |
+
+## Build & Pack Flags
+
+- `-o, --output <file>`: Output `.com` path (default: `<package>.com` for `build`, required for `pack`)
+- `--os <list>`: `windows,darwin,linux,freebsd,netbsd,openbsd,bios` or presets `default`, `unix`, `all` (`build` only)
+- `--arch <list>`: `amd64,arm64,riscv64,386,arm,ppc64le,ppc64,s390x,loong64` or presets `default`, `all` (`build` only)
+- `--targets <list>`: Explicit `os/arch` pairs or `default`/`unix`/`all` (mutually exclusive with `--os`/`--arch`, `build` only)
+- `-t, --target <os/arch=path>` / `--<os>-<arch> <path>`: Input pre-built executable (`pack` only, repeatable)
+- `--compress <mode>`: `cape` (default), `zstd`, `lzma`, `gzip`, or `none`
+- `--level <fast|default|best|1-3>`: CAPE compression effort (`1`/`fast`, `2`/`default`, `3`/`best`)
+- `--fast`: Shorthand for `--level fast`
+- `--reproducible`: Enforce `-trimpath`, `-buildid=`, and fixed ZIP timestamps (`build` only)
+- `--asset <[zip=]file>`: Bundle an extra file into the PKZIP overlay (repeatable)
+- `--metadata <k=v>`: Attach key=value metadata to `.go-ape/manifest.json` (repeatable)
+- `--tinygo`: Compile with TinyGo instead of Go (`build` only)
+- `--fast-windows`: Embed Windows PE uncompressed at offset 0 for 0ms startup
+- `--auto-assimilate`: Atomically replace APE with host native executable on first writable Unix run
+- `--no-loader`: Disable native fast-loaders; use portable POSIX shell cache extraction
+- `--no-control-flags`: Disable `--assimilate` and `--go-ape-info` in the produced binary
+- `--keep-symbols`: Skip automatic `-s -w` / `-no-debug` stripping (`build` only)
+- `--bios`, `--bios-message <text>`, `--bios-code <file>`: Embed 16-bit x86 BIOS MBR
+- `-j, --jobs <n>`, `-v, --verbose`: Parallelism and verbose compiler output (`build` only)
+
+## Runtime Flags & Environment Variables
+
+- `./app.com --go-ape-info`: Print format, detected host, and embedded targets.
+- `./app.com --assimilate`: Atomically replace `app.com` in-place with the host's native executable (preserving bundled assets).
+- `GOAPE_PASSTHROUGH=1`: Forward all flags verbatim to the program for this run.
+- `GOAPE_NO_ASSIMILATE=1`: Disable `--auto-assimilate` for this run.
+- `GOAPE_CACHE_DIR`: Override Unix loader/cache directory (default: `$XDG_CACHE_HOME/go-ape` or `~/.cache/go-ape`).
+- `GOAPE_NO_SIMD=1`: Force scalar bare-spec decode path in native loaders.
+
+## `go-ape inspect --json` Output Schema
+
+```json
+{
+  "format": "go-ape-v1",
+  "has_windows_pe": true,
+  "has_bios": false,
+  "pe_offset": 2048,
+  "pe_size": 24576,
+  "compression": "cape",
+  "control_flags": true,
+  "auto_assimilate": false,
+  "entries": [
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "role": "unix",
+      "offset": 40960,
+      "compressed_size": 539034,
+      "uncompressed_size": 1572864,
+      "compression": "cape",
+      "filter": "bcj-arm64+gopcln",
+      "sha256": "..."
+    }
+  ]
+}
+```
+
+---
+
+# Go Library & `zipfs` API
+
+```sh
+go get github.com/JairusSW/go-ape
+```
+
+## Top-Level Package (`github.com/JairusSW/go-ape`)
+
+### Core Functions
+
+- `goape.Build(ctx, pkg, output, opts ...BuildOption) (*Result, error)`
+- `goape.Pack(payloads []Payload, opts ...PackOption) ([]byte, *Manifest, error)`
+- `goape.PackFile(output string, payloads []Payload, opts ...PackOption) (*Manifest, error)`
+- `goape.Inspect(path string) (*Manifest, error)`
+- `goape.Verify(path string) (*Manifest, error)`
+- `goape.Extract(path, target string) ([]byte, error)`
+- `goape.OpenZip() (*ZipFS, error)` / `goape.OpenZipFile(path string) (*ZipFS, error)`
+- `goape.DefaultTargets() []Target` / `goape.ParseTarget(s string) (Target, error)`
+- `goape.InstallLoader(cacheDir string) (string, error)` / `goape.InstallBinfmt(loaderPath string) (string, error)` / `goape.UninstallBinfmt() error`
+
+### Compression Constants
+
+- `goape.Cape` (default), `goape.Zstd`, `goape.LZMA`, `goape.Gzip`, `goape.None`
+
+### `BuildOption` Constructors
+
+- `WithDir(dir string)`
+- `WithOS(spec string)` / `WithArch(spec string)` / `WithTargets(spec string)` / `WithTargetList(targets ...Target)`
+- `WithCompression(comp Compression)` / `WithCompressionLevel(level int)` (`1`=fast, `2`=default, `3`=best)
+- `WithReproducible()`
+- `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)`
+- `WithMetadata(key, value string)`
+- `WithTinyGo()` / `WithGoFlags(flags ...string)` / `WithEnv(env ...string)`
+- `WithFastWindows()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
+- `WithBIOS()` / `WithBIOSMessage(msg string)` / `WithBIOSCode(code []byte)`
+- `WithConcurrency(n int)` / `WithVerbose(w io.Writer)`
+
+### `PackOption` Constructors
+
+- `PackCompression(comp Compression)` / `PackAsset(zipPath string, data []byte)` / `PackMetadata(key, value string)`
+- `PackFastWindows()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
+- `PackBIOS()` / `PackBIOSMessage(msg string)` / `PackBIOSCode(code []byte)`
+
+## Example
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+
+	goape "github.com/JairusSW/go-ape"
+)
+
+func main() {
+	res, err := goape.Build(context.Background(), "./cmd/myapp", "myapp.com",
+		goape.WithOS("windows,darwin,linux,freebsd"),
+		goape.WithArch("amd64,arm64"),
+		goape.WithCompression(goape.Cape),
+		goape.WithReproducible(),
+		goape.WithAsset("assets/config.json", []byte(`{"env":"prod"}`)),
+	)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("built %s (%d bytes, %d targets)\n", res.Output, res.Size, len(res.Manifest.Entries))
+}
+```
+
+## Subpackages
+
+- `github.com/JairusSW/go-ape/zipfs`: Zero-dependency `io/fs.FS` reader for the running APE's embedded PKZIP overlay (`zipfs.Open()`, `zipfs.OpenFile(path)`).
+- `github.com/JairusSW/go-ape/builder`: Lower-level parallel compiler with per-target hooks (`TargetFlags`, `TargetEnv`, `TargetDir`, `TargetPackages`).
+- `github.com/JairusSW/go-ape/ape`: Low-level container packer, CAPE/LZMA/Zstd/EXDiff/BCJ encoders, PE32+ relocator, BIOS MBR builder, and verifier.
+
+---
+
+# Compatibility, Security Model & Troubleshooting
+
+## Compatibility & Limitations
+
+- **Pure Go vs. CGO:** `go-ape build` sets `CGO_ENABLED=0` by default. Pure Go and TinyGo cross-compile from one machine; CGO programs should be built natively per OS (or via `zig cc`) and joined with `go-ape pack`.
+- **`os.Executable()` behavior:** Under default in-memory loaders, `os.Executable()` may point to the shared loader or an in-memory descriptor rather than a native file on disk. If your program restarts itself via `os.Executable()`, build with `--no-loader` (or use `--auto-assimilate`).
+- **macOS Gatekeeper & Code Signing:** Polyglot `.com` files are not standard signed Mach-O bundles. For CLI / internal / developer distribution, run via terminal (`./app.com`) or clear quarantine (`xattr -d com.apple.quarantine app.com`). For consumer GUI apps requiring Apple Notarization, ship a signed native `.app`/`.pkg` (or extract with `go-ape extract`).
+- **Windows SmartScreen & Antivirus:** Self-extracting PE64 loaders can trigger SmartScreen warnings on unsigned downloads (just like any unsigned `.exe`). Using `--fast-windows` embeds the raw Go PE at offset 0 if you want standard Windows PE structure with zero decompression stub.
+- **Containers & `FROM scratch`:** On Linux, the APE header uses `/bin/sh` to launch the native loader unless `binfmt_misc` is registered. Images like `alpine`, `debian`, and `ubuntu` work out of the box (verified on BusyBox `sh` with no glibc/bash/Go). For `FROM scratch` (no `/bin/sh`), either `go-ape extract app.com linux/amd64` in a multi-stage Dockerfile or register `go-ape install-binfmt` on the host.
+- **`noexec` mounts & read-only filesystems:** On Unix, the tiny shared loader (`~25 KiB`) is bootstrapped once into `$GOAPE_CACHE_DIR` (`$XDG_CACHE_HOME/go-ape` or `~/.cache/go-ape`, falling back to `$TMPDIR/.go-ape-$UID`). If `/tmp` or `~/.cache` is mounted `noexec`, point `GOAPE_CACHE_DIR` to an executable directory (or pre-install with `go-ape install-loader <dir>`).
+
+## Security Model
+
+- **What runs before your code:** On Unix, the POSIX shell stub locates/bootstraps the shared native loader (`~/.cache/go-ape/.go-ape-ldr-3e`), which decodes your target payload in RAM and transfers execution. On Windows, the freestanding PE64 loader at offset 0 decodes and maps the PE in RAM (or caches `#z:wa` to `%LOCALAPPDATA%\go-ape` on dual-Windows ARM64).
+- **Integrity vs. Authenticity:** `go-ape verify` checks PE headers, PKZIP structure, payload byte ranges, and SHA-256 digests against `.go-ape/manifest.json`. This detects corruption/truncation — it is **not** a cryptographic publisher signature. Sign release checksums (e.g. GPG / Sigstore Cosign) when distributing untrusted downloads.
+- **Cache permissions:** Cache directories are created with `umask 077` (`0700`) and binaries are written atomically via temp file + `rename` (`0755`).
+- **Assimilation (`--assimilate` / `--auto-assimilate`):** Atomically replaces the `.com` file in-place with the host's native executable (only when the file is writable and `GOAPE_NO_ASSIMILATE` is unset). Keep an untouched copy if you still need portability.
+
+## Troubleshooting
+
+| Symptom / Error | Likely Cause | Fix |
+| --- | --- | --- |
+| `Permission denied` when running `./app.com` | Missing execute bit, or `$GOAPE_CACHE_DIR` / `/tmp` mounted `noexec` | Run `chmod +x app.com`, or set `GOAPE_CACHE_DIR` to an executable directory |
+| `unsupported <OS> <arch>` (exit 126) | Host target was not included in the build | Check `go-ape inspect app.com` and rebuild with `--targets` / `--os` / `--arch` |
+| `no cache` (exit 126) | Neither `$HOME/.cache` nor `/tmp` is writable | Set `GOAPE_CACHE_DIR=/writable/exec/dir` |
+| macOS Gatekeeper / quarantine block | Downloaded from browser with `com.apple.quarantine` xattr | Run `xattr -d com.apple.quarantine app.com` |
+| Program receives wrong `os.Executable()` | Running via in-memory native loader | Build with `--no-loader` or use `--auto-assimilate` |
+| `--assimilate` or `--go-ape-info` conflicts with app flags | Runtime control flags intercepted by stub | Run with `GOAPE_PASSTHROUGH=1` or build with `--no-control-flags` |
+| `CGO_ENABLED=1` build fails on Windows in GitHub Actions | `CGO_ENABLED=1 go build` is bash syntax, not PowerShell | Use `env: { CGO_ENABLED: "1" }` on the step |
+| `go-ape: unknown subcommand` or missing flag | Older `go-ape` installed on `PATH` | Run `go-ape update` or `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install` |
+
+---
+

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://go-ape.jairus.dev/</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/</loc></url>
+  <url><loc>https://go-ape.jairus.dev/llms.txt</loc></url>
+  <url><loc>https://go-ape.jairus.dev/llms-full.txt</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/getting-started.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/platforms.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/cgo.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/cli.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/api.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/compatibility.md</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/platforms.json</loc></url>
+  <url><loc>https://go-ape.jairus.dev/docs/cli.json</loc></url>
+</urlset>

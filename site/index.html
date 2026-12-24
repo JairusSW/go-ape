@@ -8,6 +8,7 @@
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#8fd8ec">
 <link rel="canonical" href="https://go-ape.jairus.dev/">
+<link rel="alternate" type="text/markdown" title="LLMs full documentation" href="https://go-ape.jairus.dev/llms-full.txt">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -19,6 +20,21 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="fonts/pixelify-sans-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "go-ape",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD",
+  "softwareVersion": "0.3.0",
+  "license": "https://www.mozilla.org/en-US/MPL/2.0/",
+  "url": "https://go-ape.jairus.dev/",
+  "downloadUrl": "https://github.com/JairusSW/go-ape/releases",
+  "codeRepository": "https://github.com/JairusSW/go-ape",
+  "description": "Compiles Go and TinyGo programs into a single Actually Portable Executable (.com) binary that runs natively across Windows, macOS, Linux, FreeBSD, OpenBSD, NetBSD, and IBM PC BIOS."
+}
+</script>
 </head>
 <body>
 
@@ -41,13 +57,13 @@
 
     <div class="install-wrap">
       <div class="install-tabs" role="tablist" aria-label="Install method">
-        <button type="button" role="tab" aria-selected="true" data-inst="curl">macOS / Linux</button>
+        <button type="button" role="tab" aria-selected="true" data-inst="gorun">go run</button>
+        <button type="button" role="tab" aria-selected="false" data-inst="curl">macOS / Linux</button>
         <button type="button" role="tab" aria-selected="false" data-inst="irm">Windows</button>
-        <button type="button" role="tab" aria-selected="false" data-inst="gorun">go run</button>
         <button type="button" role="tab" aria-selected="false" data-inst="goinstall">go install</button>
       </div>
       <div class="install">
-        <code id="install">curl -fsSL https://go-ape.jairus.dev/install.sh | sh</code>
+        <code id="install">go run github.com/JairusSW/go-ape/cmd/go-ape@latest install</code>
         <button type="button" data-copy="install" aria-label="Copy install command">copy</button>
       </div>
     </div>

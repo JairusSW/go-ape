@@ -2,7 +2,7 @@
 # go-ape installer bootstrap (inspired by wago).
 #
 #   curl -fsSL https://go-ape.jairus.dev/install.sh | sh
-#   GOAPE_VERSION=v0.2.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+#   curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh
 #
 # Environment variables:
 #   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.2.0)
