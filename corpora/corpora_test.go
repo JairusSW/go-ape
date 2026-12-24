@@ -62,6 +62,24 @@ func discoverPrograms(t *testing.T, root string) []string {
 		t.Fatalf("walk corpora: %v", err)
 	}
 	sort.Strings(progs)
+	if shard := os.Getenv("CORPORA_SHARD"); shard != "" {
+		parts := strings.Split(shard, "/")
+		if len(parts) != 2 {
+			t.Fatalf("invalid CORPORA_SHARD %q (expected K/N, e.g. 1/2)", shard)
+		}
+		idx, err1 := strconv.Atoi(parts[0])
+		total, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || total < 1 || idx < 1 || idx > total {
+			t.Fatalf("invalid CORPORA_SHARD %q (expected 1 <= K <= N)", shard)
+		}
+		sharded := make([]string, 0, len(progs)/total+1)
+		for i, p := range progs {
+			if i%total == idx-1 {
+				sharded = append(sharded, p)
+			}
+		}
+		progs = sharded
+	}
 	return progs
 }
 
@@ -202,8 +220,12 @@ func TestCorporaAPE(t *testing.T) {
 	wg.Wait()
 
 	elapsed := time.Since(start)
-	t.Logf("corpora: %d/%d APE programs built, verified, and executed cleanly in %s (targets=%s comp=%s jobs=%d)",
-		passed.Load(), len(progs), elapsed.Round(time.Millisecond), targetSpec, comp, jobs)
+	shardInfo := ""
+	if s := os.Getenv("CORPORA_SHARD"); s != "" {
+		shardInfo = " shard=" + s
+	}
+	t.Logf("corpora: %d/%d APE programs built, verified, and executed cleanly in %s (targets=%s comp=%s jobs=%d%s)",
+		passed.Load(), len(progs), elapsed.Round(time.Millisecond), targetSpec, comp, jobs, shardInfo)
 
 	if len(failures) > 0 {
 		sort.Slice(failures, func(i, j int) bool { return failures[i].prog < failures[j].prog })
