@@ -1,5 +1,6 @@
 *.com
 *.exe
 *.out
+.DS_Store
 /go-ape
 /dist/

@@ -1,42 +1,25 @@
 {
   "version": "0.3.0",
   "format": "go-ape-v1",
+  "cape_version": 4,
   "default_compression": "cape",
-  "compression_modes": ["cape", "zstd", "lzma", "gzip", "none"],
+  "compression_modes": [
+    "cape",
+    "zstd",
+    "lzma",
+    "gzip",
+    "none"
+  ],
   "default_targets": [
     "windows/amd64",
     "windows/arm64",
-    "darwin/amd64",
-    "darwin/arm64",
     "linux/amd64",
-    "linux/arm64"
+    "linux/arm64",
+    "darwin/amd64",
+    "darwin/arm64"
   ],
   "presets": {
-    "default": {
-      "count": 6,
-      "bios": false,
-      "description": "Default targets when --os, --arch, and --targets are omitted",
-      "targets": [
-        "windows/amd64",
-        "windows/arm64",
-        "linux/amd64",
-        "linux/arm64",
-        "darwin/amd64",
-        "darwin/arm64"
-      ]
-    },
-    "unix": {
-      "count": 4,
-      "bios": false,
-      "description": "--targets unix (MZ-free #!/bin/sh polyglot)",
-      "targets": [
-        "linux/amd64",
-        "linux/arm64",
-        "darwin/amd64",
-        "darwin/arm64"
-      ]
-    },
-    "targets_all": {
+    "all": {
       "count": 14,
       "bios": true,
       "description": "--targets all (6 defaults + linux/riscv64 + freebsd/openbsd/netbsd amd64/arm64 + bios)",
@@ -57,40 +40,288 @@
         "bios/x86"
       ]
     },
-    "all_28": {
+    "default": {
+      "count": 6,
+      "bios": false,
+      "description": "Default targets when --os, --arch, and --targets are omitted",
+      "targets": [
+        "windows/amd64",
+        "windows/arm64",
+        "linux/amd64",
+        "linux/arm64",
+        "darwin/amd64",
+        "darwin/arm64"
+      ]
+    },
+    "max": {
       "count": 28,
       "bios": true,
-      "description": "All 27 OS/arch targets plus IBM PC BIOS (all fit in one .com via automatic two-stage overflow stub)"
+      "description": "--targets max (all 27 OS/arch targets + IBM PC BIOS via automatic two-stage overflow stub)"
+    },
+    "unix": {
+      "count": 4,
+      "bios": false,
+      "description": "--targets unix (MZ-free #!/bin/sh polyglot)",
+      "targets": [
+        "linux/amd64",
+        "linux/arm64",
+        "darwin/amd64",
+        "darwin/arm64"
+      ]
     }
   },
   "targets": [
-    {"target": "windows/amd64", "os": "windows", "arch": "amd64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "PE64 in-RAM loader at offset 0; --fast-windows embeds raw PE for 0ms start"},
-    {"target": "windows/arm64", "os": "windows", "arch": "arm64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "In-RAM PE64 loader when windows/arm64 is sole Windows target; caches to %LOCALAPPDATA%\\go-ape when paired with windows/amd64"},
-    {"target": "darwin/arm64", "os": "darwin", "arch": "arm64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "Universal Mach-O in-RAM loader (depth-0 root in default CAPE tree)"},
-    {"target": "darwin/amd64", "os": "darwin", "arch": "amd64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "Universal Mach-O in-RAM loader; also runs under Rosetta 2"},
-    {"target": "linux/amd64", "os": "linux", "arch": "amd64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "Freestanding ELF64 in-RAM loader; memfd_create/execveat fallback for dynamic/PIE ELFs; optional binfmt_misc"},
-    {"target": "linux/arm64", "os": "linux", "arch": "arm64", "default": true, "native_loader": true, "payload_disk_writes": false, "notes": "Freestanding ELF64 in-RAM loader; memfd_create/execveat fallback for dynamic/PIE ELFs; optional binfmt_misc"},
-    {"target": "linux/riscv64", "os": "linux", "arch": "riscv64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/386", "os": "linux", "arch": "386", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/arm", "os": "linux", "arch": "arm", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/ppc64le", "os": "linux", "arch": "ppc64le", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/ppc64", "os": "linux", "arch": "ppc64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/s390x", "os": "linux", "arch": "s390x", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "linux/loong64", "os": "linux", "arch": "loong64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "freebsd/amd64", "os": "freebsd", "arch": "amd64", "default": false, "native_loader": true, "payload_disk_writes": false, "notes": "Freestanding ELF64 in-RAM loader"},
-    {"target": "freebsd/arm64", "os": "freebsd", "arch": "arm64", "default": false, "native_loader": true, "payload_disk_writes": false, "notes": "Freestanding ELF64 in-RAM loader"},
-    {"target": "freebsd/riscv64", "os": "freebsd", "arch": "riscv64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "freebsd/386", "os": "freebsd", "arch": "386", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "freebsd/arm", "os": "freebsd", "arch": "arm", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "openbsd/amd64", "os": "openbsd", "arch": "amd64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "openbsd/arm64", "os": "openbsd", "arch": "arm64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "openbsd/riscv64", "os": "openbsd", "arch": "riscv64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "openbsd/386", "os": "openbsd", "arch": "386", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "openbsd/arm", "os": "openbsd", "arch": "arm", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "netbsd/amd64", "os": "netbsd", "arch": "amd64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "netbsd/arm64", "os": "netbsd", "arch": "arm64", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "netbsd/386", "os": "netbsd", "arch": "386", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "netbsd/arm", "os": "netbsd", "arch": "arm", "default": false, "native_loader": false, "payload_disk_writes": true, "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"},
-    {"target": "bios/x86", "os": "bios", "arch": "x86", "default": false, "native_loader": false, "payload_disk_writes": false, "notes": "16-bit x86 real-mode Master Boot Record in sector 0 (0x55AA); prints custom message or runs custom --bios-code"}
+    {
+      "target": "windows/amd64",
+      "os": "windows",
+      "arch": "amd64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "PE64 in-RAM loader at offset 0; --fast-windows embeds raw PE for 0ms start"
+    },
+    {
+      "target": "windows/arm64",
+      "os": "windows",
+      "arch": "arm64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "In-RAM PE64 loader when windows/arm64 is sole Windows target; caches to %LOCALAPPDATA%\\go-ape when paired with windows/amd64"
+    },
+    {
+      "target": "darwin/amd64",
+      "os": "darwin",
+      "arch": "amd64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Universal Mach-O in-RAM loader; also runs under Rosetta 2"
+    },
+    {
+      "target": "darwin/arm64",
+      "os": "darwin",
+      "arch": "arm64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Universal Mach-O in-RAM loader (depth-0 root in default CAPE tree)"
+    },
+    {
+      "target": "linux/amd64",
+      "os": "linux",
+      "arch": "amd64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Freestanding ELF64 in-RAM loader; memfd_create/execveat fallback for dynamic/PIE ELFs; optional binfmt_misc"
+    },
+    {
+      "target": "linux/arm64",
+      "os": "linux",
+      "arch": "arm64",
+      "default": true,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Freestanding ELF64 in-RAM loader; memfd_create/execveat fallback for dynamic/PIE ELFs; optional binfmt_misc"
+    },
+    {
+      "target": "linux/riscv64",
+      "os": "linux",
+      "arch": "riscv64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/386",
+      "os": "linux",
+      "arch": "386",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/arm",
+      "os": "linux",
+      "arch": "arm",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/ppc64le",
+      "os": "linux",
+      "arch": "ppc64le",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/ppc64",
+      "os": "linux",
+      "arch": "ppc64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/s390x",
+      "os": "linux",
+      "arch": "s390x",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "linux/loong64",
+      "os": "linux",
+      "arch": "loong64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "freebsd/amd64",
+      "os": "freebsd",
+      "arch": "amd64",
+      "default": false,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Freestanding ELF64 in-RAM loader"
+    },
+    {
+      "target": "freebsd/arm64",
+      "os": "freebsd",
+      "arch": "arm64",
+      "default": false,
+      "native_loader": true,
+      "payload_disk_writes": false,
+      "notes": "Freestanding ELF64 in-RAM loader"
+    },
+    {
+      "target": "freebsd/riscv64",
+      "os": "freebsd",
+      "arch": "riscv64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "freebsd/386",
+      "os": "freebsd",
+      "arch": "386",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "freebsd/arm",
+      "os": "freebsd",
+      "arch": "arm",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "netbsd/amd64",
+      "os": "netbsd",
+      "arch": "amd64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "netbsd/arm64",
+      "os": "netbsd",
+      "arch": "arm64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "netbsd/386",
+      "os": "netbsd",
+      "arch": "386",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "netbsd/arm",
+      "os": "netbsd",
+      "arch": "arm",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "openbsd/amd64",
+      "os": "openbsd",
+      "arch": "amd64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "openbsd/arm64",
+      "os": "openbsd",
+      "arch": "arm64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "openbsd/riscv64",
+      "os": "openbsd",
+      "arch": "riscv64",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "openbsd/386",
+      "os": "openbsd",
+      "arch": "386",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "openbsd/arm",
+      "os": "openbsd",
+      "arch": "arm",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": true,
+      "notes": "POSIX sh + gzip fallback cached in $GOAPE_CACHE_DIR"
+    },
+    {
+      "target": "bios/x86",
+      "os": "bios",
+      "arch": "x86",
+      "default": false,
+      "native_loader": false,
+      "payload_disk_writes": false,
+      "notes": "16-bit x86 real-mode Master Boot Record in sector 0 (0x55AA); prints custom message or runs custom --bios-code"
+    }
   ]
 }

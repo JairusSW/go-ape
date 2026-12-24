@@ -2,114 +2,458 @@
   "name": "go-ape",
   "version": "0.3.0",
   "format": "go-ape-v1",
+  "cape_version": 4,
   "commands": [
     {
       "name": "build",
       "usage": "go-ape build [flags] [packages]",
       "description": "Compile Go or TinyGo packages for multiple platforms in parallel and pack into one APE (.com) binary. Standard go build flags (-tags, -ldflags, -gcflags, -trimpath, -C, etc.) are forwarded.",
       "flags": [
-        {"flag": "-o, --output", "arg": "<file>", "default": "<package>.com", "description": "Output APE file path"},
-        {"flag": "--os", "arg": "<list>", "default": "default", "description": "Comma-separated OSes (windows, darwin, linux, freebsd, netbsd, openbsd, bios) or presets (default, unix, all)"},
-        {"flag": "--arch", "arg": "<list>", "default": "default", "description": "Comma-separated arches (amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64) or presets (default, all)"},
-        {"flag": "--targets", "arg": "<list>", "default": "default (6 targets)", "description": "Explicit comma-separated os/arch pairs or presets (default, unix, all). Mutually exclusive with --os/--arch"},
-        {"flag": "--compress", "arg": "<mode>", "default": "cape", "description": "Compression mode: cape, zstd, lzma, gzip, or none"},
-        {"flag": "--level", "arg": "<fast|default|best|1-3>", "default": "default (2)", "description": "CAPE compression effort (1/fast ~3x quicker builds, 2/default, 3/best)"},
-        {"flag": "--fast", "arg": "", "default": "false", "description": "Shorthand for --level fast"},
-        {"flag": "--reproducible", "arg": "", "default": "false", "description": "Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps)"},
-        {"flag": "--asset", "arg": "<[zip=]file>", "default": "", "description": "Bundle an extra file into the PKZIP overlay (repeatable; readable via zipfs)"},
-        {"flag": "--metadata", "arg": "<k=v>", "default": "", "description": "Attach metadata key=value to .go-ape/manifest.json (repeatable)"},
-        {"flag": "--tinygo", "arg": "", "default": "false", "description": "Use TinyGo instead of standard Go"},
-        {"flag": "--fast-windows", "arg": "", "default": "false", "description": "Embed Windows PE uncompressed at offset 0 for 0ms startup (larger file)"},
-        {"flag": "--no-wine-escape", "arg": "", "default": "false", "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader (enabled by default when Unix targets are bundled; also overridable via GOAPE_NO_WINE_ESCAPE=1)"},
-        {"flag": "--auto-assimilate", "arg": "", "default": "false", "description": "Atomically replace APE with native executable on first writable Unix run"},
-        {"flag": "--no-loader", "arg": "", "default": "false", "description": "Do not embed native fast-loaders; use portable POSIX sh extraction into cache"},
-        {"flag": "--no-control-flags", "arg": "", "default": "false", "description": "Disable --assimilate and --go-ape-info runtime flags"},
-        {"flag": "--keep-symbols", "arg": "", "default": "false", "description": "Do not automatically strip debug symbols (-s -w / -no-debug)"},
-        {"flag": "--bios", "arg": "", "default": "false", "description": "Include 16-bit x86 BIOS MBR in sector 0 (0x55AA)"},
-        {"flag": "--bios-message", "arg": "<text>", "default": "", "description": "Custom message printed by the built-in BIOS stub (implies --bios)"},
-        {"flag": "--bios-code", "arg": "<file>", "default": "", "description": "Custom 16-bit x86 real-mode BIOS boot payload (implies --bios)"},
-        {"flag": "-j, --jobs", "arg": "<n>", "default": "auto", "description": "Parallel target builds"},
-        {"flag": "-v, --verbose", "arg": "", "default": "false", "description": "Verbose compiler output"}
+        {
+          "flag": "-o, --output",
+          "arg": "\u003cfile\u003e",
+          "default": "\u003cpackage\u003e.com",
+          "description": "Output APE file path"
+        },
+        {
+          "flag": "--os",
+          "arg": "\u003clist\u003e",
+          "default": "default",
+          "description": "Comma-separated OSes (windows, darwin, linux, freebsd, netbsd, openbsd, bios) or presets (default, unix, all)"
+        },
+        {
+          "flag": "--arch",
+          "arg": "\u003clist\u003e",
+          "default": "default",
+          "description": "Comma-separated arches (amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64) or presets (default, all)"
+        },
+        {
+          "flag": "--targets",
+          "arg": "\u003clist\u003e",
+          "default": "default (6 targets)",
+          "description": "Explicit comma-separated os/arch pairs or presets (default, unix, all, max). Mutually exclusive with --os/--arch"
+        },
+        {
+          "flag": "--compress",
+          "arg": "\u003cmode\u003e",
+          "default": "cape",
+          "description": "Compression mode: cape, zstd, lzma, gzip, or none"
+        },
+        {
+          "flag": "--level",
+          "arg": "\u003cfast|default|best|1-3\u003e",
+          "default": "default (2)",
+          "description": "CAPE compression effort (1/fast ~3x quicker builds, 2/default 1-wave, 3/best 2-wave)"
+        },
+        {
+          "flag": "--fast",
+          "arg": "",
+          "default": "false",
+          "description": "Shorthand for --level fast"
+        },
+        {
+          "flag": "--reproducible",
+          "arg": "",
+          "default": "false",
+          "description": "Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps)"
+        },
+        {
+          "flag": "--json",
+          "arg": "",
+          "default": "false",
+          "description": "Output build summary (path, size, targets, SHA-256 digests) as formatted JSON"
+        },
+        {
+          "flag": "--asset",
+          "arg": "\u003c[zip=]file\u003e",
+          "default": "",
+          "description": "Bundle an extra file into the PKZIP overlay (repeatable; readable via zipfs)"
+        },
+        {
+          "flag": "--asset-dir",
+          "arg": "\u003c[zip=]dir\u003e",
+          "default": "",
+          "description": "Recursively bundle all regular files from a directory into the PKZIP overlay (repeatable)"
+        },
+        {
+          "flag": "--metadata",
+          "arg": "\u003ck=v\u003e",
+          "default": "",
+          "description": "Attach metadata key=value to .go-ape/manifest.json (repeatable)"
+        },
+        {
+          "flag": "--tinygo",
+          "arg": "",
+          "default": "false",
+          "description": "Use TinyGo instead of standard Go"
+        },
+        {
+          "flag": "--cgo",
+          "arg": "",
+          "default": "false",
+          "description": "Enable CGO_ENABLED=1 (automatically uses zig cc for Linux/Windows cross-targets)"
+        },
+        {
+          "flag": "--fast-windows",
+          "arg": "",
+          "default": "false",
+          "description": "Embed Windows PE uncompressed at offset 0 for 0ms startup (larger file)"
+        },
+        {
+          "flag": "--no-wine-escape",
+          "arg": "",
+          "default": "false",
+          "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader (enabled by default when Unix targets are bundled; also overridable via GOAPE_NO_WINE_ESCAPE=1)"
+        },
+        {
+          "flag": "--auto-assimilate",
+          "arg": "",
+          "default": "false",
+          "description": "Atomically replace APE with native executable on first writable Unix run"
+        },
+        {
+          "flag": "--no-loader",
+          "arg": "",
+          "default": "false",
+          "description": "Do not embed native fast-loaders; use portable POSIX sh extraction into cache"
+        },
+        {
+          "flag": "--no-control-flags",
+          "arg": "",
+          "default": "false",
+          "description": "Disable --assimilate and --go-ape-info runtime flags"
+        },
+        {
+          "flag": "--keep-symbols",
+          "arg": "",
+          "default": "false",
+          "description": "Do not automatically strip debug symbols (-s -w / -no-debug)"
+        },
+        {
+          "flag": "--bios",
+          "arg": "",
+          "default": "false",
+          "description": "Include 16-bit x86 BIOS MBR in sector 0 (0x55AA)"
+        },
+        {
+          "flag": "--bios-message",
+          "arg": "\u003ctext\u003e",
+          "default": "",
+          "description": "Custom message printed by the built-in BIOS stub (implies --bios)"
+        },
+        {
+          "flag": "--bios-code",
+          "arg": "\u003cfile\u003e",
+          "default": "",
+          "description": "Custom 16-bit x86 real-mode BIOS boot payload (implies --bios)"
+        },
+        {
+          "flag": "-j, --jobs",
+          "arg": "\u003cn\u003e",
+          "default": "auto",
+          "description": "Parallel target builds"
+        },
+        {
+          "flag": "-v, --verbose",
+          "arg": "",
+          "default": "false",
+          "description": "Verbose compiler output"
+        }
       ]
     },
     {
+      "name": "run",
+      "usage": "go-ape run [build-flags] [package] [-- \u003cargs...\u003e]",
+      "description": "Build a fast host APE (with --asset/--asset-dir support) into a temporary file and execute it immediately.",
+      "flags": []
+    },
+    {
       "name": "pack",
-      "usage": "go-ape pack -o <file> [flags] (--target os/arch=path | --<os>-<arch> path)...",
+      "usage": "go-ape pack -o \u003cfile\u003e [flags] (--target os/arch=path | --\u003cos\u003e-\u003carch\u003e path)...",
       "description": "Pack pre-built native executables from any compiler (Go, CGO, TinyGo, Rust, Zig, C) into a single APE binary.",
       "flags": [
-        {"flag": "-o, --output", "arg": "<file>", "default": "(required)", "description": "Output APE file path"},
-        {"flag": "-t, --target", "arg": "<os/arch=path>", "default": "", "description": "Add a pre-built binary for os/arch (repeatable). Shorthand --<os>-<arch> <path> also supported"},
-        {"flag": "--compress", "arg": "<mode>", "default": "cape", "description": "Compression mode: cape, zstd, lzma, gzip, or none"},
-        {"flag": "--level", "arg": "<fast|default|best|1-3>", "default": "default (2)", "description": "CAPE compression effort"},
-        {"flag": "--fast", "arg": "", "default": "false", "description": "Shorthand for --level fast"},
-        {"flag": "--asset", "arg": "<[zip=]file>", "default": "", "description": "Bundle extra file into PKZIP overlay (repeatable)"},
-        {"flag": "--metadata", "arg": "<k=v>", "default": "", "description": "Attach metadata key=value (repeatable)"},
-        {"flag": "--fast-windows", "arg": "", "default": "false", "description": "Embed Windows PE uncompressed at offset 0"},
-        {"flag": "--no-wine-escape", "arg": "", "default": "false", "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader"},
-        {"flag": "--auto-assimilate", "arg": "", "default": "false", "description": "Replace with native binary on first writable Unix run"},
-        {"flag": "--no-loader", "arg": "", "default": "false", "description": "Use portable POSIX shell extraction"},
-        {"flag": "--no-control-flags", "arg": "", "default": "false", "description": "Disable --assimilate and --go-ape-info"},
-        {"flag": "--bios, --bios-message, --bios-code", "arg": "", "default": "", "description": "Embed 16-bit x86 BIOS MBR"}
+        {
+          "flag": "-o, --output",
+          "arg": "\u003cfile\u003e",
+          "default": "(required)",
+          "description": "Output APE file path"
+        },
+        {
+          "flag": "-t, --target",
+          "arg": "\u003cos/arch=path\u003e",
+          "default": "",
+          "description": "Add a pre-built binary for os/arch (repeatable). Shorthand --\u003cos\u003e-\u003carch\u003e \u003cpath\u003e also supported"
+        },
+        {
+          "flag": "--compress",
+          "arg": "\u003cmode\u003e",
+          "default": "cape",
+          "description": "Compression mode: cape, zstd, lzma, gzip, or none"
+        },
+        {
+          "flag": "--level",
+          "arg": "\u003cfast|default|best|1-3\u003e",
+          "default": "default (2)",
+          "description": "CAPE compression effort"
+        },
+        {
+          "flag": "--fast",
+          "arg": "",
+          "default": "false",
+          "description": "Shorthand for --level fast"
+        },
+        {
+          "flag": "--asset",
+          "arg": "\u003c[zip=]file\u003e",
+          "default": "",
+          "description": "Bundle extra file into PKZIP overlay (repeatable)"
+        },
+        {
+          "flag": "--metadata",
+          "arg": "\u003ck=v\u003e",
+          "default": "",
+          "description": "Attach metadata key=value (repeatable)"
+        },
+        {
+          "flag": "--fast-windows",
+          "arg": "",
+          "default": "false",
+          "description": "Embed Windows PE uncompressed at offset 0"
+        },
+        {
+          "flag": "--no-wine-escape",
+          "arg": "",
+          "default": "false",
+          "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader"
+        },
+        {
+          "flag": "--auto-assimilate",
+          "arg": "",
+          "default": "false",
+          "description": "Replace with native binary on first writable Unix run"
+        },
+        {
+          "flag": "--no-loader",
+          "arg": "",
+          "default": "false",
+          "description": "Use portable POSIX shell extraction"
+        },
+        {
+          "flag": "--no-control-flags",
+          "arg": "",
+          "default": "false",
+          "description": "Disable --assimilate and --go-ape-info"
+        },
+        {
+          "flag": "--bios, --bios-message, --bios-code",
+          "arg": "",
+          "default": "",
+          "description": "Embed 16-bit x86 BIOS MBR"
+        }
       ]
     },
     {
       "name": "inspect",
-      "usage": "go-ape inspect [--tree|--json] <file>",
+      "usage": "go-ape inspect [--tree|--json] \u003cfile\u003e",
       "description": "Display format, targets, sizes, filters, and metadata of an APE binary.",
       "flags": [
-        {"flag": "--tree", "arg": "", "default": "false", "description": "Show delta dependency tree, compression ratios, and total savings"},
-        {"flag": "--json", "arg": "", "default": "false", "description": "Output the embedded .go-ape/manifest.json as formatted JSON"}
+        {
+          "flag": "--tree",
+          "arg": "",
+          "default": "false",
+          "description": "Show delta dependency tree, compression ratios, and total savings"
+        },
+        {
+          "flag": "--json",
+          "arg": "",
+          "default": "false",
+          "description": "Output the embedded .go-ape/manifest.json as formatted JSON"
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "usage": "go-ape diff [--json] \u003cold.com\u003e \u003cnew.com\u003e",
+      "description": "Compare total size, per-target compressed sizes, and bundled assets between two APE binaries.",
+      "flags": [
+        {
+          "flag": "--json",
+          "arg": "",
+          "default": "false",
+          "description": "Output diff report as formatted JSON"
+        }
       ]
     },
     {
       "name": "verify",
-      "usage": "go-ape verify <file>",
-      "description": "Verify PE headers, BIOS MBR (if present), PKZIP integrity, offsets, and SHA-256 digests of every embedded target.",
+      "usage": "go-ape verify [--pubkey \u003cfile|hex\u003e] \u003cfile\u003e",
+      "description": "Verify PE headers, BIOS MBR (if present), PKZIP integrity, offsets, SHA-256 digests, and optional Ed25519 signature.",
+      "flags": [
+        {
+          "flag": "--pubkey, -k",
+          "arg": "\u003cfile|hex\u003e",
+          "default": "",
+          "description": "Verify embedded .go-ape/signature.sig against this Ed25519 public key"
+        }
+      ]
+    },
+    {
+      "name": "keygen",
+      "usage": "go-ape keygen [-o \u003cfile\u003e]",
+      "description": "Generate an Ed25519 keypair (\u003cfile\u003e private key + \u003cfile\u003e.pub public key) for signing APE binaries.",
+      "flags": [
+        {
+          "flag": "-o, --output",
+          "arg": "\u003cfile\u003e",
+          "default": "go-ape.key",
+          "description": "Output private key path"
+        }
+      ]
+    },
+    {
+      "name": "sign",
+      "usage": "go-ape sign --key \u003cpriv-file\u003e \u003cfile\u003e",
+      "description": "Verify and sign an APE binary in-place by appending an Ed25519 .go-ape/signature.sig entry.",
+      "flags": [
+        {
+          "flag": "--key, -k",
+          "arg": "\u003cpriv-file\u003e",
+          "default": "(required)",
+          "description": "Path to Ed25519 private key file"
+        }
+      ]
+    },
+    {
+      "name": "sbom",
+      "usage": "go-ape sbom [--format cyclonedx|spdx] [-o \u003cfile\u003e] \u003cfile\u003e",
+      "description": "Generate a CycloneDX 1.5 or SPDX 2.3 JSON SBOM from the embedded Go binary's debug/buildinfo.",
+      "flags": [
+        {
+          "flag": "--format, -f",
+          "arg": "\u003ccyclonedx|spdx\u003e",
+          "default": "cyclonedx",
+          "description": "SBOM output format"
+        },
+        {
+          "flag": "-o, --output",
+          "arg": "\u003cfile\u003e",
+          "default": "stdout",
+          "description": "Write SBOM JSON to file"
+        }
+      ]
+    },
+    {
+      "name": "doctor",
+      "usage": "go-ape doctor [--json]",
+      "description": "Diagnose host Go/TinyGo/Zig toolchains, Wine \u0026 Linux binfmt_misc MZ conflicts, Rosetta 2, and cache directory executability.",
+      "flags": [
+        {
+          "flag": "--json",
+          "arg": "",
+          "default": "false",
+          "description": "Output diagnostic checks as formatted JSON"
+        }
+      ]
+    },
+    {
+      "name": "completion",
+      "usage": "go-ape completion \u003cbash|zsh|fish|powershell\u003e",
+      "description": "Generate shell tab-completion script for go-ape.",
       "flags": []
     },
     {
       "name": "extract",
-      "usage": "go-ape extract <file> <os/arch> [-o <output>]",
+      "usage": "go-ape extract \u003cfile\u003e \u003cos/arch\u003e [-o \u003coutput\u003e]",
       "description": "Extract a single native executable from an APE file.",
       "flags": [
-        {"flag": "-o, --output", "arg": "<file>", "default": "<base>-<os>-<arch>[.exe]", "description": "Output file path"}
+        {
+          "flag": "-o, --output",
+          "arg": "\u003cfile\u003e",
+          "default": "\u003cbase\u003e-\u003cos\u003e-\u003carch\u003e[.exe]",
+          "description": "Output file path"
+        }
       ]
     },
     {
       "name": "bench",
-      "usage": "go-ape bench [-n <runs>] [--warmup <n>] <file> [-- <args...>]",
+      "usage": "go-ape bench [-n \u003cruns\u003e] [--warmup \u003cn\u003e] \u003cfile\u003e [-- \u003cargs...\u003e]",
       "description": "Benchmark warm startup latency of an APE against its extracted native binary on the current host.",
       "flags": [
-        {"flag": "-n, --runs", "arg": "<n>", "default": "10", "description": "Number of timed runs"},
-        {"flag": "--warmup", "arg": "<n>", "default": "2", "description": "Number of untimed warmup runs"}
+        {
+          "flag": "-n, --runs",
+          "arg": "\u003cn\u003e",
+          "default": "10",
+          "description": "Number of timed runs"
+        },
+        {
+          "flag": "--warmup",
+          "arg": "\u003cn\u003e",
+          "default": "2",
+          "description": "Number of untimed warmup runs"
+        }
       ]
     },
     {
       "name": "install",
-      "usage": "go-ape install [--dir <path>] [--no-path]",
+      "usage": "go-ape install [--dir \u003cpath\u003e] [--no-path]",
       "description": "Install go-ape into ~/.go-ape/bin (or %USERPROFILE%\\.go-ape\\bin), add it to PATH, and pre-warm the host fast-loader.",
       "flags": [
-        {"flag": "--dir, --install-dir", "arg": "<path>", "default": "~/.go-ape/bin", "description": "Target install directory"},
-        {"flag": "--no-path", "arg": "", "default": "false", "description": "Skip modifying shell rc / Windows User PATH"}
+        {
+          "flag": "--dir, --install-dir",
+          "arg": "\u003cpath\u003e",
+          "default": "~/.go-ape/bin",
+          "description": "Target install directory"
+        },
+        {
+          "flag": "--no-path",
+          "arg": "",
+          "default": "false",
+          "description": "Skip modifying shell rc / Windows User PATH"
+        }
       ]
     },
     {
       "name": "update",
-      "usage": "go-ape update [--version <vX.Y.Z>] [--dir <path>] [--check]",
+      "usage": "go-ape update [--version \u003cvX.Y.Z\u003e] [--dir \u003cpath\u003e] [--check]",
       "description": "Update go-ape from GitHub Releases with SHA-256 verification.",
       "flags": [
-        {"flag": "--version, -v", "arg": "<tag>", "default": "latest", "description": "Target release tag"},
-        {"flag": "--dir, --install-dir", "arg": "<path>", "default": "auto", "description": "Target install directory"},
-        {"flag": "--check", "arg": "", "default": "false", "description": "Check for updates without installing"}
+        {
+          "flag": "--version, -v",
+          "arg": "\u003ctag\u003e",
+          "default": "latest",
+          "description": "Target release tag"
+        },
+        {
+          "flag": "--dir, --install-dir",
+          "arg": "\u003cpath\u003e",
+          "default": "auto",
+          "description": "Target install directory"
+        },
+        {
+          "flag": "--check",
+          "arg": "",
+          "default": "false",
+          "description": "Check for updates without installing"
+        }
       ]
     },
     {
       "name": "uninstall",
-      "usage": "go-ape uninstall [--dir <path>] [--keep-cache]",
+      "usage": "go-ape uninstall [--dir \u003cpath\u003e] [--keep-cache]",
       "description": "Remove go-ape, clean its PATH entry, and clear the cached fast-loader.",
       "flags": [
-        {"flag": "--dir, --install-dir", "arg": "<path>", "default": "~/.go-ape/bin", "description": "Install directory to remove from"},
-        {"flag": "--keep-cache", "arg": "", "default": "false", "description": "Keep ~/.cache/go-ape fast-loader cache"}
+        {
+          "flag": "--dir, --install-dir",
+          "arg": "\u003cpath\u003e",
+          "default": "~/.go-ape/bin",
+          "description": "Install directory to remove from"
+        },
+        {
+          "flag": "--keep-cache",
+          "arg": "",
+          "default": "false",
+          "description": "Keep ~/.cache/go-ape fast-loader cache"
+        }
       ]
     },
     {
@@ -120,32 +464,72 @@
     },
     {
       "name": "install-binfmt",
-      "usage": "sudo go-ape install-binfmt [loader-path]",
-      "description": "Register go-ape's native loader with Linux binfmt_misc to eliminate /bin/sh startup overhead.",
+      "usage": "go-ape install-binfmt [loader-path]",
+      "description": "Register the native loader with Linux binfmt_misc (and persist /etc/binfmt.d/zz-go-ape.conf) to eliminate /bin/sh overhead and Wine MZ hijacking (requires root).",
       "flags": []
     },
     {
       "name": "uninstall-binfmt",
-      "usage": "sudo go-ape uninstall-binfmt",
-      "description": "Unregister go-ape from Linux binfmt_misc.",
+      "usage": "go-ape uninstall-binfmt",
+      "description": "Unregister go-ape from Linux binfmt_misc (requires root).",
       "flags": []
     },
     {
       "name": "version",
       "usage": "go-ape version",
-      "description": "Print go-ape version and container format.",
+      "description": "Show go-ape version and container format.",
       "flags": []
+    },
+    {
+      "name": "help",
+      "usage": "go-ape help [\u003ccommand\u003e | --json | --platforms-json]",
+      "description": "Show global or per-command help, or emit machine-readable CLI/platform JSON metadata.",
+      "flags": [
+        {
+          "flag": "--json",
+          "arg": "",
+          "default": "false",
+          "description": "Output machine-readable CLI command and flag specification as JSON"
+        },
+        {
+          "flag": "--platforms-json",
+          "arg": "",
+          "default": "false",
+          "description": "Output machine-readable supported platform matrix as JSON"
+        }
+      ]
     }
   ],
   "runtime_flags": [
-    {"flag": "--go-ape-info", "description": "Print format version, detected host OS/arch, and embedded targets"},
-    {"flag": "--assimilate", "description": "Atomically replace the .com file in-place with the host's native executable (retaining bundled assets)"}
+    {
+      "flag": "--assimilate",
+      "arg": "",
+      "default": "",
+      "description": "Atomically replace the APE file in-place with the host's native executable (unless built with --no-control-flags)"
+    },
+    {
+      "flag": "--go-ape-info",
+      "arg": "",
+      "default": "",
+      "description": "Print embedded .go-ape/manifest.json and exit (unless built with --no-control-flags)"
+    }
   ],
-  "environment_variables": [
-    {"name": "GOAPE_PASSTHROUGH", "description": "Set to 1 to forward all flags verbatim to the program"},
-    {"name": "GOAPE_NO_ASSIMILATE", "description": "Set to 1 to disable --auto-assimilate for this run"},
-    {"name": "GOAPE_CACHE_DIR", "description": "Override the Unix loader/cache directory (default: $XDG_CACHE_HOME/go-ape or ~/.cache/go-ape)"},
-    {"name": "GOAPE_NO_SIMD", "description": "Disable SIMD paths in native loaders (bare-spec scalar fallback)"},
-    {"name": "GOAPE_NO_WINE_ESCAPE", "description": "Set to 1 to force running the Windows PE under Wine instead of handing off to host /bin/sh"}
+  "runtime_env": [
+    {
+      "name": "GOAPE_CACHE_DIR",
+      "description": "Override cache directory for fast-loaders and extracted fallback binaries (default: ~/.cache/go-ape or %LOCALAPPDATA%\\go-ape)"
+    },
+    {
+      "name": "GOAPE_NO_ASSIMILATE",
+      "description": "Disable --auto-assimilate on first run when set"
+    },
+    {
+      "name": "GOAPE_NO_WINE_ESCAPE",
+      "description": "Keep running the Windows payload under Wine instead of handing off to host /bin/sh when set"
+    },
+    {
+      "name": "GOAPE_NO_SIMD",
+      "description": "Force scalar fallback paths in native C loaders"
+    }
   ]
 }

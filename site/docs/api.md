@@ -1,4 +1,4 @@
-# Go Library & `zipfs` API
+# Go Library, `zipfs` & `selfupdate` API
 
 ```sh
 go get github.com/JairusSW/go-ape
@@ -14,21 +14,26 @@ go get github.com/JairusSW/go-ape
 - `goape.Inspect(path string) (*Manifest, error)`
 - `goape.Verify(path string) (*Manifest, error)`
 - `goape.Extract(path, target string) ([]byte, error)`
+- `goape.GenerateSigningKey() (ed25519.PublicKey, ed25519.PrivateKey, error)`
+- `goape.SignFile(path string, priv ed25519.PrivateKey) error`
+- `goape.VerifySignature(path string, pub ed25519.PublicKey) (*Manifest, error)`
+- `goape.LoadAssetDir(zipPrefix, dirPath string) ([]Asset, error)`
 - `goape.OpenZip() (*ZipFS, error)` / `goape.OpenZipFile(path string) (*ZipFS, error)`
 - `goape.DefaultTargets() []Target` / `goape.ParseTarget(s string) (Target, error)`
-- `goape.InstallLoader(cacheDir string) (string, error)` / `goape.InstallBinfmt(loaderPath string) (string, error)` / `goape.UninstallBinfmt() error`
+- `goape.InstallLoader(cacheDir string) (string, error)` / `goape.InstallBinfmt(loaderPath string) (string, error)`
 
 ### Compression Constants
 
-- `goape.Cape` (default), `goape.Zstd`, `goape.LZMA`, `goape.Gzip`, `goape.None`
+- `goape.Cape` (default, CAPE v4), `goape.Zstd`, `goape.LZMA`, `goape.Gzip`, `goape.None`
 
 ### `BuildOption` Constructors
 
 - `WithDir(dir string)`
 - `WithOS(spec string)` / `WithArch(spec string)` / `WithTargets(spec string)` / `WithTargetList(targets ...Target)`
-- `WithCompression(comp Compression)` / `WithCompressionLevel(level int)` (`1`=fast, `2`=default, `3`=best)
+- `WithCompression(comp Compression)` / `WithCompressionLevel(level int)` (`1`=fast, `2`=default 1-wave, `3`=best 2-wave)
 - `WithReproducible()`
-- `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)`
+- `WithCGO()` (enables `CGO_ENABLED=1` and automatic `zig cc` for Linux/Windows cross-targets)
+- `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)` / `WithAssetDir(zipPrefix, dirPath string)`
 - `WithMetadata(key, value string)`
 - `WithTinyGo()` / `WithGoFlags(flags ...string)` / `WithEnv(env ...string)`
 - `WithFastWindows()` / `WithNoWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
@@ -59,7 +64,7 @@ func main() {
 		goape.WithArch("amd64,arm64"),
 		goape.WithCompression(goape.Cape),
 		goape.WithReproducible(),
-		goape.WithAsset("assets/config.json", []byte(`{"env":"prod"}`)),
+		goape.WithAssetDir("assets", "./static"),
 	)
 	if err != nil {
 		panic(err)
@@ -70,6 +75,7 @@ func main() {
 
 ## Subpackages
 
-- `github.com/JairusSW/go-ape/zipfs`: Zero-dependency `io/fs.FS` reader for the running APE's embedded PKZIP overlay (`zipfs.Open()`, `zipfs.OpenFile(path)`).
-- `github.com/JairusSW/go-ape/builder`: Lower-level parallel compiler with per-target hooks (`TargetFlags`, `TargetEnv`, `TargetDir`, `TargetPackages`).
-- `github.com/JairusSW/go-ape/ape`: Low-level container packer, CAPE/LZMA/Zstd/EXDiff/BCJ encoders, PE32+ relocator, BIOS MBR builder, and verifier.
+- `github.com/JairusSW/go-ape/zipfs`: Zero-dependency `io/fs.FS` reader for the running APE's embedded PKZIP overlay (`zipfs.Open()`, `zipfs.OpenPath(path)`).
+- `github.com/JairusSW/go-ape/selfupdate`: Single-URL atomic self-updater for `.com` binaries with SHA-256, `ape.Verify`, and optional Ed25519 signature verification (`selfupdate.Update(ctx, opts)`).
+- `github.com/JairusSW/go-ape/builder`: Lower-level parallel compiler with per-target hooks (`TargetFlags`, `TargetEnv`, `TargetDir`, `TargetPackages`, `MaxTargets()`).
+- `github.com/JairusSW/go-ape/ape`: Low-level container packer, CAPE v4 / `GRLC` / `gopcln4` / LZMA / Zstd / EXDiff / BCJ encoders, Ed25519 signing (`SignFile`, `VerifySignature`), PE32+ relocator, BIOS MBR builder, and verifier.

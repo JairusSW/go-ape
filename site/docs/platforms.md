@@ -26,7 +26,7 @@ All **28 targets** fit in a single `.com` file simultaneously via `go-ape`'s aut
 
 ## Compression Modes & Benchmarks
 
-Default compression is **`cape`** (CAPE v3: 4-way rANS + LZ + EXDiff + BCJ + Go `gopclntab`/`pctab` transforms).
+Default compression is **`cape`** (CAPE v4: 4-stream LUT Huffman + LZ77 + `GRLC` Go-symbol-relocating `EXDiff` + BCJ + Go `gopcln4` transforms).
 
 | Mode | Best For | 0–5 MiB Avg (macOS) | 5–10 MiB Avg (macOS) |
 | --- | --- | ---: | ---: |
@@ -39,5 +39,5 @@ Default compression is **`cape`** (CAPE v3: 4-way rANS + LZ + EXDiff + BCJ + Go 
 
 Tune CAPE build speed vs size with `--level`:
 - `--fast` (`--level fast` / `1`): ~3× faster dev builds.
-- `--level default` (`2`): balanced CAPE v3 (default).
+- `--level default` (`2`): balanced 1-wave CAPE v4 (default).
 - `--level best` (`3`): deeper chains + extra refinement pass for releases.

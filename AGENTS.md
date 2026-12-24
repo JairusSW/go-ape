@@ -34,10 +34,13 @@ go-ape inspect --tree app.com
   - `default` → 6 targets above
   - `unix` → 4 targets (`darwin/{amd64,arm64}`, `linux/{amd64,arm64}`)
   - `--targets all` → 14 targets (default 6 + `linux/riscv64`, `freebsd/{amd64,arm64}`, `openbsd/{amd64,arm64}`, `netbsd/{amd64,arm64}`) + `bios`
-  - All 28 targets (27 OS/arch + BIOS) fit in one `.com` via automatic two-stage overflow stub.
+  - `--targets max` → all 28 targets (all 27 OS/arch + IBM PC BIOS via automatic two-stage overflow stub)
+- **Machine-readable CLI output:** `go-ape build --json`, `go-ape inspect --json`, `go-ape help --json`, `go-ape help --platforms-json`, and per-command `go-ape <cmd> --help`.
+- **Format specification:** See `SPEC.md` for `go-ape-v1`, CAPE v4 (`cape_version: 4`), `GRLC`, `GXDF`, `gopcln4`, and `#z:` wire formats.
 - **In-memory vs disk cache:** macOS, Linux, FreeBSD (`amd64`/`arm64`), Windows x64, and single-target Windows ARM64 decode payloads in RAM (0 payload disk writes). Dual-Windows ARM64 handoff caches to `%LOCALAPPDATA%\go-ape`; non-loader targets (`--no-loader`, OpenBSD, NetBSD, `riscv64`, etc.) cache to `$GOAPE_CACHE_DIR` (`~/.cache/go-ape`).
 
 ## Developing `go-ape` itself
 - Run `go vet ./... && go test -race -timeout 20m ./...` to validate changes.
 - Rebuild native C loaders with `make -C loader all` (must compile with 0 warnings across all 21 loaders).
-- Docs live in `site/docs/index.html`, `site/docs/*.md`, `site/llms.txt`, `site/llms-full.txt`, `site/docs/platforms.json`, and `site/docs/cli.json`.
+- Docs live in `SPEC.md`, `site/docs/index.html`, `site/docs/*.md`, `site/llms.txt`, `site/llms-full.txt`, `site/docs/platforms.json`, and `site/docs/cli.json`.
+- Regenerate `site/docs/cli.json` and `site/docs/platforms.json` after CLI/target changes via `UPDATE_DOCS=1 go test ./cmd/go-ape -run TestGeneratedDocsUpToDate`.

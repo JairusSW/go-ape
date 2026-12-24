@@ -11,7 +11,7 @@
 
 ## Security Model
 
-- **What runs before your code:** On Unix, the POSIX shell stub locates/bootstraps the shared native loader (`~/.cache/go-ape/.go-ape-ldr-3e`), which decodes your target payload in RAM and transfers execution. On Windows, the freestanding PE64 loader at offset 0 decodes and maps the PE in RAM (or caches `#z:wa` to `%LOCALAPPDATA%\go-ape` on dual-Windows ARM64).
+- **What runs before your code:** On Unix, the POSIX shell stub locates/bootstraps the shared native loader (`~/.cache/go-ape/.go-ape-ldr-4a`), which decodes your target payload in RAM and transfers execution. On Windows, the freestanding PE64 loader at offset 0 decodes and maps the PE in RAM (or caches `#z:wa` to `%LOCALAPPDATA%\go-ape` on dual-Windows ARM64).
 - **Integrity vs. Authenticity:** `go-ape verify` checks PE headers, PKZIP structure, payload byte ranges, and SHA-256 digests against `.go-ape/manifest.json`. This detects corruption/truncation — it is **not** a cryptographic publisher signature. Sign release checksums (e.g. GPG / Sigstore Cosign) when distributing untrusted downloads.
 - **Cache permissions:** Cache directories are created with `umask 077` (`0700`) and binaries are written atomically via temp file + `rename` (`0755`).
 - **Assimilation (`--assimilate` / `--auto-assimilate`):** Atomically replaces the `.com` file in-place with the host's native executable (only when the file is writable and `GOAPE_NO_ASSIMILATE` is unset). Keep an untouched copy if you still need portability.

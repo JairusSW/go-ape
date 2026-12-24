@@ -2,10 +2,13 @@
 
 `go-ape build` sets `CGO_ENABLED=0` by default so pure Go cross-compiles to every OS/architecture from one machine. When your program imports `"C"` (SQLite, DuckDB, SDL, OpenSSL, etc.), use one of two workflows:
 
-1. **Recommended: Native builds per OS (or in CI) + `go-ape pack`** — works for every C library with zero cross-compiler setup.
-2. **Single-machine cross-compilation with `zig cc`** — great for Linux (musl static / glibc) and Windows targets.
+1. **Single-command auto-CGO with `go-ape build --cgo` (requires `zig` on `PATH`)** — automatically sets `CGO_ENABLED=1` and wires `CC="zig cc -target <triple>"` for Linux (`amd64`/`arm64`/`386`/`arm`/`riscv64`) and Windows (`amd64`/`arm64`) cross-targets (plus native host builds, including macOS when run on macOS):
+   ```sh
+   go-ape build --cgo --targets linux/amd64,linux/arm64,windows/amd64,windows/arm64 -o app.com .
+   ```
+2. **Native builds per OS (or in CI) + `go-ape pack`** — works for every C library (including macOS SDK / Apple frameworks) with zero cross-compiler setup.
 
-*(Tip: If you only need CGO for SQLite or WebAssembly, pure-Go libraries like `modernc.org/sqlite` and [wago](https://wago.sh) let you keep single-command `go-ape build` with zero C toolchains.)*
+*(Tip: If you only need CGO for SQLite or WebAssembly, pure-Go libraries like `modernc.org/sqlite` and [wago](https://wago.sh) let you keep single-command `go-ape build` with zero C toolchains. Run `go-ape doctor` to verify `zig` is detected.)*
 
 ## Path 1: Native Builds + `go-ape pack`
 

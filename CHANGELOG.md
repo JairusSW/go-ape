@@ -2,6 +2,30 @@
 
 Notable user-facing changes to `go-ape` are recorded here.
 
+## [Unreleased]
+
+### Added
+
+- **CAPE v4 codec & `4a` fast-loaders (`cape_version: 4`, `gopcln4`, `GRLC`)**:
+  - Go-structure-aware `gopcln4` transform with phase-accurate `!first` `pctab` kind-splitting (`pcsp`, `pcfile`, `pcln`, `pcdata`) and columnar `_func` fixed fields.
+  - `GRLC` Go-symbol-relocating `EXDiff` relocating ARM64 `BL` and x86-64 `E8/E9` `CALL`/`JMP` targets across same-arch OS deltas (~`-175 KiB` on `httpd`, ~`-250 KiB` on `go-ape`).
+  - Optional 2-wave cross-frame dictionary (`--level best`) while keeping 1-wave parallel decode as default; CAPE v4 now beats `lzma` in binary size at ~3× faster startup.
+- **Whole-file Ed25519 signing & single-URL `selfupdate`**:
+  - `go-ape keygen`, `go-ape sign --key <priv> <file>`, and `go-ape verify --pubkey <file|hex> <file>` (`goape.GenerateSigningKey`, `goape.SignFile`, `goape.VerifySignature`).
+  - Signatures cover a whole-file SHA-256 digest of every byte prior to `.go-ape/signature.sig` (DOS MZ, BIOS MBR, POSIX shell stub, `#z:` table, Windows PE, native loaders, payloads, assets, manifest) plus all non-signature PKZIP Central Directory records.
+  - New `github.com/JairusSW/go-ape/selfupdate` package for single-URL atomic `.com` updates with SHA-256 + Ed25519 verification.
+- **New CLI commands & build ergonomics**:
+  - `go-ape doctor [--json]` (checks Go, TinyGo, Zig, Wine & Linux `binfmt_misc` MZ conflicts, Rosetta 2, and `$GOAPE_CACHE_DIR` `noexec`).
+  - `go-ape run`, `go-ape diff [--json]`, `go-ape sbom [--format cyclonedx|spdx]`, `go-ape completion <bash|zsh|fish|powershell>`.
+  - `go-ape build --json`, `go-ape help <cmd> | --json | --platforms-json`, per-command `--help`, `--cgo` (auto `zig cc`), `--asset-dir`, `--targets max` (all 28 targets), subcommand & flag typo suggestions, and Bun-inspired TTY color/spinner styling (`NO_COLOR` compliant).
+- **Formal format specification & fuzzing**: Added `SPEC.md` and 5 native Go fuzz targets in `ape/fuzz_test.go`, plus `TestGeneratedDocsUpToDate` CI drift checks and GitHub Release provenance attestations.
+
+### Security & Breaking Changes
+
+- **`ape.Verify` hardening**: Now verifies Windows PE code/data section SHA-256 (`pe_sections_sha256`) and CRC-32/stream integrity of ALL PKZIP entries including embedded native loaders (`.go-ape/ldr/*`) and `.go-ape/stub.sh`.
+- **Wine-to-`/bin/sh` handoff default**: When both Windows and Unix targets are bundled, the Windows PE64 loader detects Wine (`ntdll!wine_get_version`) and hands off to host `/bin/sh` by default so `./app.com` runs natively on Linux even when Wine `binfmt_misc` is active. If you intentionally run untrusted `.com` files under Wine, pass `--no-wine-escape` at build time or set `GOAPE_NO_WINE_ESCAPE=1` at runtime.
+- **Target preset cleanup**: `--arch all` now expands to all 9 supported architectures (previously 3), and `--targets max` selects all 28 targets (27 OS/arch + BIOS).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +21,89 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -timeout 20m -v ./...
+
+  lint-and-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Check gofmt
+        run: |
+          unfmt=$(gofmt -l ape builder cmd selfupdate zipfs *.go)
+          if [ -n "$unfmt" ]; then
+            echo "Unformatted files:"
+            echo "$unfmt"
+            exit 1
+          fi
+      - name: Fuzz smoke test (2s per target)
+        run: |
+          for fn in FuzzCapeDecompress FuzzGoPclnDecode FuzzApplyGoReloc FuzzApplyEXDiffStream FuzzInspectReader; do
+            go test -fuzz="^${fn}$" -fuzztime=2s ./ape
+          done
+
+  loaders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang and lld
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Rebuild freestanding Linux, FreeBSD, and Windows C loaders (0 warnings)
+        run: |
+          make -C loader \
+            ../ape/loaders/linux_amd64_cape.bin.gz \
+            ../ape/loaders/linux_arm64_cape.bin.gz \
+            ../ape/loaders/freebsd_amd64_cape.bin.gz \
+            ../ape/loaders/freebsd_arm64_cape.bin.gz \
+            ../ape/loaders/windows_amd64_cape.bin.gz \
+            ../ape/loaders/windows_arm64_cape.bin.gz
+
+  exec-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Build & execute CAPE v4 APE (default 1-wave, --level best 2-wave, GOAPE_NO_SIMD=1)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMPDIR=$(mktemp -d)
+          trap 'rm -rf "$TMPDIR"' EXIT
+          go build -o "$TMPDIR/go-ape" ./cmd/go-ape
+          mkdir -p "$TMPDIR/app"
+          cat > "$TMPDIR/app/main.go" << 'EOF'
+          package main
+          import (
+            "encoding/json"
+            "fmt"
+            "net/http"
+            "runtime"
+          )
+          func main() {
+            _ = http.NewServeMux()
+            b, _ := json.Marshal(map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH})
+            fmt.Println(string(b))
+          }
+          EOF
+          (cd "$TMPDIR/app" && go mod init testapp)
+          (cd "$TMPDIR/app" && "$TMPDIR/go-ape" build --reproducible --json -o "$TMPDIR/app.com" .)
+          (cd "$TMPDIR/app" && "$TMPDIR/go-ape" build --level best --reproducible -o "$TMPDIR/app_best.com" .)
+          "$TMPDIR/go-ape" verify "$TMPDIR/app.com"
+          "$TMPDIR/go-ape" verify "$TMPDIR/app_best.com"
+          "$TMPDIR/app.com"
+          "$TMPDIR/app_best.com"
+          GOAPE_NO_SIMD=1 "$TMPDIR/app.com"
+          if [ "$(uname -s)" = "Darwin" ] && arch -x86_64 true 2>/dev/null; then
+            arch -x86_64 "$TMPDIR/app.com"
+            arch -x86_64 "$TMPDIR/app_best.com"
+          fi
 
   corpora:
     strategy:
