@@ -90,7 +90,7 @@ func main() {
 
 	res, err := goape.Build(context.Background(), ".", outPath,
 		goape.WithDir(dir),
-		goape.WithTargets("windows/amd64,linux/amd64,darwin/arm64"),
+		goape.WithTargets("windows/amd64,linux/amd64,linux/arm64,darwin/arm64"),
 		goape.WithAsset("assets/msg.txt", []byte("from-zipfs")),
 		goape.WithMetadata("release", "1.0.0"),
 		goape.WithEnv("GOWORK=off"),
@@ -106,8 +106,8 @@ func main() {
 	if err != nil {
 		t.Fatalf("goape.Inspect: %v", err)
 	}
-	if len(m.Entries) != 3 {
-		t.Fatalf("entries = %d, want 3", len(m.Entries))
+	if len(m.Entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(m.Entries))
 	}
 	if _, err := goape.Verify(outPath); err != nil {
 		t.Fatalf("goape.Verify: %v", err)

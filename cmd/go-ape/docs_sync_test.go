@@ -40,7 +40,7 @@ func TestGeneratedDocsUpToDate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", p, err)
 		}
-		if !bytes.Equal(got, want) {
+		if !bytes.Equal(bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n")), want) {
 			t.Fatalf("%s is out of date with Go definitions; run `UPDATE_DOCS=1 go test ./cmd/go-ape -run TestGeneratedDocsUpToDate`", relPath)
 		}
 	}

@@ -30,7 +30,7 @@ import (
 	"github.com/JairusSW/go-ape/builder"
 )
 
-var defaultVersion = "0.3.0"
+var defaultVersion = "0.4.0"
 
 func goapeVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {

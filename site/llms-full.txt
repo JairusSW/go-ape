@@ -36,8 +36,8 @@ All 28 targets fit alongside Windows in a single `.com` via an automatic two-sta
 ## Install and Use the CLI
 
 - With Go (recommended, adds `~/.go-ape/bin` to `PATH`): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
-- macOS and Linux (no Go required): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh`)
-- Windows PowerShell (no Go required): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
+- macOS and Linux (no Go required): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh`)
+- Windows PowerShell (no Go required): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.4.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
 - Classic `go install`: `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
 - Build, verify, inspect, diff, SBOM, and benchmark: `go-ape build --reproducible --json -o app.com ./cmd/app`, `go-ape verify app.com`, `go-ape inspect --tree app.com`, `go-ape diff old.com new.com`, `go-ape sbom app.com`, `go-ape bench app.com`, `go-ape run .`.
 - Sign & self-update: `go-ape keygen -o rel.key`, `go-ape sign --key rel.key app.com`, `go-ape verify --pubkey rel.key.pub app.com`, plus `github.com/JairusSW/go-ape/selfupdate`.
@@ -78,7 +78,7 @@ All 28 targets fit alongside Windows in a single `.com` via an automatic two-sta
 ```sh
 go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
 # Pin a specific version:
-go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
+go run github.com/JairusSW/go-ape/cmd/go-ape@v0.4.0 install
 ```
 
 **macOS & Linux (`curl`, no Go required):**
@@ -86,7 +86,7 @@ go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
 ```sh
 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 # Pin a specific version:
-curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh
 ```
 
 **Windows (PowerShell, no Go required):**
@@ -94,7 +94,7 @@ curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.3.0 sh
 ```powershell
 irm https://go-ape.jairus.dev/install.ps1 | iex
 # Pin a specific version:
-$env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+$env:GOAPE_VERSION="v0.4.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```
 
 **Classic `go install`:**
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version: "1.24" }
-      - run: go run github.com/JairusSW/go-ape/cmd/go-ape@v0.3.0 install
+      - run: go run github.com/JairusSW/go-ape/cmd/go-ape@v0.4.0 install
       - run: |
           ~/.go-ape/bin/go-ape build --reproducible -o app.com ./cmd/app
           ~/.go-ape/bin/go-ape verify app.com
