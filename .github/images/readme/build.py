@@ -103,7 +103,7 @@ def travel(body, path, a, b):
 
 
 # The story, in seconds
-GRAB, RUMBLE, MORPH, DONE, THROW, LAND, SPIT, LIT, ROLL, ROLLED, UNROLL = 1.4, 1.7, 2.2, 2.8, 3.3, 3.85, 4.3, .65, 6.4, 7.5, 7.7
+GRAB, RUMBLE, MORPH, DONE, THROW, LAND, SPIT, LIT, UNLIT, FADE = 1.4, 1.7, 2.2, 2.8, 3.3, 3.85, 4.3, .65, 6.7, .25
 FILE = '''KKKKKKK...
 KWWWWWKK..
 KWWWWWKWK.
@@ -165,10 +165,13 @@ def scene(t, go, live):
             a = SPIT + i * .25
             s += travel(fruit(3), f'M605 150H672C715 150 700 {y} 780 {y}', a, a + LIT)
     for i, (n, y) in enumerate(zip(names, ys)):
-        s += f'<rect x="752" y="{y - 23}" width="126" height="46" rx="10" fill="{t["bg"]}" stroke="{t["line"]}" stroke-width="2"/>'
+        s += f'<rect x="752" y="{y - 23}" width="126" height="46" rx="10" fill="none" stroke="{t["line"]}" stroke-width="2"/>'
         if live:
+            on = SPIT + i * .25 + LIT - .1
+            off = UNLIT + i * .25
+            hi_anim = anim('opacity', [(0, 0), (on - .01, 0), (on, 1), (off, 1), (off + FADE, 0)])
             s += (f'<rect x="752" y="{y - 23}" width="126" height="46" rx="10" fill="{t["hi"]}" stroke="{t["ape"]}" '
-                  f'stroke-width="3" opacity="0">{switch(SPIT + i * .25 + LIT - .1, ROLLED)}</rect>')
+                  f'stroke-width="3" opacity="0">{hi_anim}</rect>')
         s += text(815, y + 7, n, t['ink'], 19, 'middle', 600)
 
     # The monkey: catches the bananas, shakes harder and harder until they turn into a file, then throws it
@@ -209,35 +212,22 @@ def scene(t, go, live):
     for i in range(4):
         a = SPIT + i * .25
         size += [(a - .08, '.84 1.14'), (a, '1.18 .86'), (a + .1, '1 1')]
+    app_off = UNLIT + 4 * .25 + .1
+    app_fade = anim('opacity', [(0, 0), (THROW - .01, 0), (THROW, 1), (app_off, 1), (app_off + .3, 0)])
+    lbl_fade = anim('opacity', [(0, 0), (LAND + .09, 0), (LAND + .1, 1), (app_off, 1), (app_off + .3, 0)])
     s += (f'<g transform="translate({fx} {fy})">{A("transform", arc, "translate")}<g>{A("transform", spin, "rotate")}'
-          f'<g>{switch(THROW, ROLLED) if live else ""}<g transform="translate(0 27)"><g>{A("transform", size, "scale")}'
+          f'<g opacity="{"0" if live else "1"}">{app_fade if live else ""}<g transform="translate(0 27)"><g>{A("transform", size, "scale")}'
           f'<use href="#app" transform="translate(-25 -55) scale(5)"/></g></g></g></g></g>')
-    s += f'<g>{switch(LAND + .1, ROLLED) if live else ""}' + text(fx, 204, 'app.com', t['ink'], 18, 'middle', 600, True) + '</g>'
+    s += f'<g opacity="{"0" if live else "1"}">{lbl_fade if live else ""}' + text(fx, 204, 'app.com', t['ink'], 18, 'middle', 600, True) + '</g>'
     return f'<g transform="translate(22 24) scale(.95)">{s}</g>'
 
 
 def flow(name, t):
     go = '#007d9c' if name.endswith('light') else '#00add8'
-    paper = '#fffaf0' if name.endswith('light') else '#151b23'
-    H, edge = 332, 34  # edge: where the roll rests once fully rolled up
-    # A turn never shows through the paper: the strip is clipped at the roll, and the roll covers the cut
-    cut = [(0, W), (ROLL, W), (ROLLED, edge), (UNROLL, edge), (LOOP - .1, W), (LOOP, W)]
-    thick = [(0, '.3 1'), (ROLL, '.3 1'), (ROLLED, '1 1'), (UNROLL, '1 1'), (LOOP - .1, '.3 1'), (LOOP, '.3 1')]
+    H = 332
     defs = ''.join(f'<g id="{k}" shape-rendering="crispEdges">{pixels(v)}</g>' for k, v in {**poses(), 'app': cells(FILE)}.items())
-    defs += f'<clipPath id="cut"><rect width="{W}" height="{H}">{anim("width", cut, ease=True)}</rect></clipPath>'
-    # The roll is the same paper, shaded so it reads as round
-    shade, mid, shine, rim = (('#e6dcc8', '#fbf4e6', '#ffffff', '#b9ad96') if name.endswith('light')
-                              else ('#0f141b', '#1d2530', '#2b3543', '#4a5563'))
-    defs += (f'<linearGradient id="peel"><stop offset="0" stop-color="{shade}"/><stop offset=".3" stop-color="{mid}"/>'
-             f'<stop offset=".5" stop-color="{shine}"/><stop offset=".75" stop-color="{mid}"/><stop offset="1" stop-color="{shade}"/></linearGradient>')
-    strip = f'<rect x="1" y="11" width="{W - 2}" height="{H - 22}" rx="6" fill="{paper}" stroke="{t["line"]}" stroke-width="2"/>'
-    roll = (f'<path d="M-30 9V{H - 9}A30 8 0 0 0 30 {H - 9}V9z" fill="url(#peel)" stroke="{rim}" stroke-width="2"/>'
-            f'<ellipse cy="9" rx="30" ry="8" fill="{paper}" stroke="{rim}" stroke-width="2"/>'
-            f'<path d="M22 9A22 5.5 0 1 0 0 14A15 4 0 1 0 -13 8A9 2.5 0 1 0 5 9" fill="none" stroke="{rim}" stroke-width="1.5"/>')
-    body = f'<g class="still">{strip}{scene(t, go, False)}</g>'
-    body += f'<g class="fly"><g clip-path="url(#cut)">{strip}{scene(t, go, True)}</g>'
-    body += (f'<g opacity="0">{switch(ROLL, LOOP - .1)}<g>{anim("transform", [(a, f"{x} 0") for a, x in cut], "translate", ease=True)}'
-             f'<g>{anim("transform", thick, "scale", ease=True)}{roll}</g></g></g></g>')
+    body = f'<g class="still">{scene(t, go, False)}</g>'
+    body += f'<g class="fly">{scene(t, go, True)}</g>'
     save(name, H, 'TinyGo or Go code goes into go-ape, which makes one app.com that runs on Windows, macOS, Linux and BSD', body,
          '.still{display:none}@media(prefers-reduced-motion:reduce){.fly{display:none}.still{display:inline}}', defs)
 
