@@ -410,7 +410,17 @@ func runBuild(args []string) error {
 	if verbose && res.Manifest != nil {
 		fmt.Fprintf(os.Stderr, "go-ape: built %s (%s, %d targets)\n", res.Output, humanBytes(res.Size), len(res.Manifest.Entries))
 	}
+	if res.Manifest != nil && res.Manifest.HasWindowsPE {
+		warnLinuxBinfmtMZConflict(res.Output)
+	}
 	return nil
+}
+
+func warnLinuxBinfmtMZConflict(outPath string) {
+	if handler, conflict := ape.DetectLinuxBinfmtMZConflict(); conflict {
+		base := filepath.Base(outPath)
+		fmt.Fprintf(os.Stderr, "go-ape: note: Linux binfmt_misc handler %q matches MZ headers and will intercept ./%s (e.g. via Wine/WSL); run with `sh ./%s` or register native execution once with `sudo go-ape install-binfmt`\n", handler, base, base)
+	}
 }
 
 func runPack(args []string) error {
@@ -620,6 +630,9 @@ func runPack(args []string) error {
 		return err
 	}
 	fmt.Printf("%s (%s, %d targets)\n", output, humanBytes(info.Size()), len(manifest.Entries))
+	if manifest != nil && manifest.HasWindowsPE {
+		warnLinuxBinfmtMZConflict(output)
+	}
 	return nil
 }
 

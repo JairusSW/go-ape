@@ -24,3 +24,8 @@ func InstallBinfmt(loaderPath string) (string, error) {
 func UninstallBinfmt() error {
 	return fmt.Errorf("ape: binfmt_misc is only supported on Linux (host is %s/%s)", runtime.GOOS, runtime.GOARCH)
 }
+
+// DetectLinuxBinfmtMZConflict is a no-op on non-Linux hosts.
+func DetectLinuxBinfmtMZConflict() (string, bool) {
+	return "", false
+}

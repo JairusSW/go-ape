@@ -504,6 +504,7 @@ fmt.Println(res.Output, res.Size)</div>
   <p>Cache directories are created with <code>0700</code> permissions and files are written atomically via temp file + <code>rename</code>.</p>
   <h2>Common errors</h2>
   <div class="scroll"><table><thead><tr><th>Problem</th><th>Fix</th></tr></thead><tbody>
+    <tr><td><code>./app.com</code> launches under Wine / WSL on Linux</td><td>Linux <code>binfmt_misc</code> has an active <code>MZ</code> handler intercepting <code>.com</code> files before <code>/bin/sh</code>. Run with <code>sh ./app.com</code>, or register native execution once with <code>sudo go-ape install-binfmt</code>.</td></tr>
     <tr><td><code>Permission denied</code></td><td>Run <code>chmod +x app.com</code>, or set <code>GOAPE_CACHE_DIR</code> to an executable (non-<code>noexec</code>) directory.</td></tr>
     <tr><td><code>unsupported &lt;OS&gt; &lt;arch&gt;</code></td><td>Check <code>go-ape inspect app.com</code> and rebuild including the host target.</td></tr>
     <tr><td><code>no cache</code> (exit 126)</td><td>Set <code>GOAPE_CACHE_DIR</code> to a writable directory.</td></tr>
