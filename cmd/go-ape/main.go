@@ -41,29 +41,44 @@ func goapeVersion() string {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintf(os.Stderr, "go-ape: %v\n", err)
+		ui := newUI(os.Stderr)
+		fmt.Fprintf(os.Stderr, "%s %v\n", ui.bold(ui.red("error:")), err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string) error {
 	if len(args) == 0 {
-		printUsage(os.Stderr)
-		return errors.New("missing subcommand")
+		printUsage(os.Stdout)
+		return nil
 	}
 	switch args[0] {
 	case "build":
 		return runBuild(args[1:])
+	case "run":
+		return runRun(args[1:])
 	case "pack":
 		return runPack(args[1:])
 	case "inspect":
 		return runInspect(args[1:])
+	case "diff":
+		return runDiff(args[1:])
 	case "verify":
 		return runVerify(args[1:])
+	case "keygen":
+		return runKeygen(args[1:])
+	case "sign":
+		return runSign(args[1:])
 	case "extract":
 		return runExtract(args[1:])
+	case "sbom":
+		return runSBOM(args[1:])
 	case "bench":
 		return runBench(args[1:])
+	case "doctor":
+		return runDoctor(args[1:])
+	case "completion":
+		return runCompletion(args[1:])
 	case "install":
 		return runInstall(args[1:])
 	case "update":
@@ -79,59 +94,65 @@ func run(args []string) error {
 	case "version", "-v", "--version":
 		fmt.Printf("go-ape %s (%s)\n", goapeVersion(), ape.FormatVersion)
 		return nil
-	case "help", "-h", "--help":
+	case "help":
+		return runHelp(args[1:])
+	case "-h", "--help":
 		printUsage(os.Stdout)
 		return nil
 	default:
+		if sugg, ok := suggestCommand(args[0]); ok {
+			return fmt.Errorf("unknown subcommand %q (did you mean %q? Run 'go-ape help' for usage)", args[0], sugg)
+		}
 		printUsage(os.Stderr)
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
 }
 
 func printUsage(w *os.File) {
-	fmt.Fprintf(w, `go-ape %s — Actually Portable Executables (APE) for Go
+	ui := newUI(w)
+	fmt.Fprintf(w, "%s is a fast all-in-one Actually Portable Executable (APE) builder for Go. %s\n\n",
+		ui.bold("go-ape"), ui.dim("("+goapeVersion()+")"))
 
-Usage:
-  go-ape build [flags] [packages]     Compile Go/TinyGo packages into a single APE (.com) binary
-  go-ape pack  [flags]                Pack pre-built platform binaries into a single APE binary
-  go-ape inspect [--json|--tree] <f>  Display targets, sizes, delta tree, and metadata of an APE binary
-  go-ape verify <file>                Verify PE headers, PKZIP integrity, offsets, and SHA-256 digests
-  go-ape extract <file> <os/arch>     Extract one native platform binary from an APE file
-  go-ape bench [flags] <file> [-- a]  Benchmark warm startup latency of an APE vs extracted native binary
-  go-ape install [--dir <path>]       Install go-ape into ~/.go-ape/bin and add it to PATH
-  go-ape update [--version <vX.Y.Z>]  Update go-ape to the latest (or specified) GitHub release
-  go-ape uninstall [--dir <path>]     Remove go-ape, its PATH entry, and cached fast-loader
-  go-ape install-loader [dir]         Install shared native fast-loader for zero-fork cold starts
-  go-ape install-binfmt [path]        Register go-ape native loader with Linux binfmt_misc (zero /bin/sh overhead)
-  go-ape uninstall-binfmt             Unregister go-ape from Linux binfmt_misc
-  go-ape version                      Show go-ape version
+	fmt.Fprintf(w, "%s %s %s %s %s\n\n",
+		ui.bold("Usage:"),
+		ui.bold("go-ape"),
+		ui.boldCyan("<command>"),
+		ui.dim("[...flags]"),
+		ui.dim("[...args]"))
 
-Build flags (all standard 'go build' flags like -tags, -ldflags, -gcflags, -trimpath are forwarded):
-  -o <file>                         Output APE path (default: <package>.com)
-  --os <list>                       Comma-separated OSes: windows,darwin,linux,freebsd,netbsd,openbsd,bios
-                                    (or presets: default, unix, all)
-  --arch <list>                     Comma-separated arches: amd64,arm64,riscv64,386,arm,ppc64le,ppc64,s390x,loong64
-                                    (or presets: default, all)
-  --targets <list>                  Explicit comma-separated os/arch targets (mutually exclusive with --os/--arch)
-  --bios                            Include a bootable 16-bit x86 BIOS Master Boot Record (sector 0, 0x55AA)
-  --bios-code <file>                Custom 16-bit x86 real-mode BIOS boot payload (implies --bios)
-  --bios-message <text>             Custom message printed by the built-in BIOS boot stub (implies --bios)
-  --tinygo                          Use TinyGo instead of standard Go
-  --compress <mode>                 Payload compression: cape (default, fast + small), zstd, lzma, gzip, or none
-  --level <fast|default|best|1-3>   CAPE compression effort (fast/1: ~3x faster builds, default/2, best/3)
-  --fast                            Shorthand for --level fast
-  --reproducible                    Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP mtime)
-  --asset <[zip=]file>              Bundle an extra file into the PKZIP overlay (repeatable; readable via zipfs)
-  --metadata <k=v>                  Attach metadata key=value to .go-ape/manifest.json (repeatable)
-  --no-loader                       Do not embed native fast-loader (uses portable POSIX shell extraction)
-  --fast-windows                    Embed Windows PE uncompressed at offset 0 for 0ms startup (larger file)
-  --no-wine-escape                  Disable automatic Wine-to-/bin/sh handoff in the Windows loader
-  --keep-symbols                    Do not automatically strip debug symbols (-s -w / -no-debug)
-  --no-control-flags                Disable --assimilate and --go-ape-info runtime flags
-  --auto-assimilate                 Replace binary in-place with native executable on first Unix run (0ms startup thereafter)
-  -j, --jobs <n>                    Parallel target builds (default: auto)
-  -v                                Verbose build output
-`, goapeVersion())
+	fmt.Fprintf(w, "%s\n", ui.bold("Commands:"))
+	cmd := func(name, example, desc string) {
+		fmt.Fprintf(w, "  %s %s %s\n",
+			ui.boldCyan(fmt.Sprintf("%-11s", name)),
+			ui.dim(fmt.Sprintf("%-22s", example)),
+			desc)
+	}
+
+	cmd("build", "./cmd/app", "Compile Go/TinyGo into a single .com binary")
+	cmd("run", "./cmd/app", "Build and execute a fast host APE immediately")
+	cmd("pack", "-o app.com ...", "Pack pre-built binaries from any compiler")
+	fmt.Fprintln(w)
+	cmd("inspect", "app.com --tree", "Show targets, sizes, delta tree & manifest")
+	cmd("diff", "old.com new.com", "Compare target sizes and assets across builds")
+	cmd("verify", "app.com", "Verify PE/ZIP integrity, SHA-256 & signature")
+	cmd("extract", "app.com linux/arm64", "Extract one native platform binary")
+	cmd("bench", "app.com", "Benchmark warm startup latency vs native")
+	cmd("sbom", "app.com", "Generate CycloneDX or SPDX SBOM JSON")
+	fmt.Fprintln(w)
+	cmd("keygen", "-o release.key", "Generate an Ed25519 signing keypair")
+	cmd("sign", "--key k app.com", "Sign an APE binary in-place (Ed25519)")
+	fmt.Fprintln(w)
+	cmd("doctor", "", "Check toolchains, Wine/binfmt_misc & cache")
+	cmd("install", "", "Install go-ape into ~/.go-ape/bin & PATH")
+	cmd("update", "", "Update go-ape to the latest release")
+	cmd("uninstall", "", "Remove go-ape, PATH entry & loader cache")
+	cmd("completion", "zsh", "Generate shell tab-completion script")
+	cmd("version", "", "Show go-ape version and container format")
+	cmd("help", "<command>", "Show flags for a command (or --json)")
+	fmt.Fprintln(w)
+
+	fmt.Fprintf(w, "%s  %s\n", ui.dim("Repository:"), ui.magenta("https://github.com/JairusSW/go-ape"))
+	fmt.Fprintf(w, "%s     %s\n", ui.dim("Website:"), ui.magenta("https://go-ape.jairus.dev"))
 }
 
 func runBuild(args []string) error {
@@ -143,10 +164,12 @@ func runBuild(args []string) error {
 		compressSpec   string
 		levelSpec      string
 		reproducible   bool
+		jsonOut        bool
 		biosFlag       bool
 		biosCodePath   string
 		biosMessage    string
 		tinygo         bool
+		cgo            bool
 		keepSymbols    bool
 		noControlFlags bool
 		autoAssimilate bool
@@ -180,7 +203,7 @@ func runBuild(args []string) error {
 		}
 		switch {
 		case arg == "-h" || arg == "--help":
-			printUsage(os.Stdout)
+			printCommandHelp(os.Stdout, "build")
 			return nil
 		case arg == "-o" || arg == "--output":
 			if i+1 >= len(args) {
@@ -268,8 +291,12 @@ func runBuild(args []string) error {
 			levelSpec = "fast"
 		case arg == "--reproducible":
 			reproducible = true
+		case arg == "--json":
+			jsonOut = true
 		case arg == "--tinygo" || arg == "-tinygo":
 			tinygo = true
+		case arg == "--cgo":
+			cgo = true
 		case arg == "--keep-symbols":
 			keepSymbols = true
 		case arg == "--no-control-flags":
@@ -298,6 +325,22 @@ func runBuild(args []string) error {
 				return err
 			}
 			assets = append(assets, a)
+		case arg == "--asset-dir":
+			if i+1 >= len(args) {
+				return errors.New("--asset-dir requires [zip-prefix=]dir-path")
+			}
+			i++
+			da, err := loadAssetDirArg(args[i])
+			if err != nil {
+				return err
+			}
+			assets = append(assets, da...)
+		case strings.HasPrefix(arg, "--asset-dir="):
+			da, err := loadAssetDirArg(strings.TrimPrefix(arg, "--asset-dir="))
+			if err != nil {
+				return err
+			}
+			assets = append(assets, da...)
 		case arg == "--metadata":
 			if i+1 >= len(args) {
 				return errors.New("--metadata requires key=value")
@@ -345,6 +388,9 @@ func runBuild(args []string) error {
 			}
 			jobs = n
 		case strings.HasPrefix(arg, "-"):
+			if sugg, ok := suggestBuildFlag(arg); ok {
+				return fmt.Errorf("unknown go-ape flag %q (did you mean %q?)", arg, sugg)
+			}
 			goFlags = append(goFlags, arg)
 			if valueGoFlags[arg] && !strings.Contains(arg, "=") {
 				if i+1 >= len(args) {
@@ -384,11 +430,18 @@ func runBuild(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	nTargets := len(sel.Targets)
+	if sel.BIOS {
+		nTargets++
+	}
+	spin := startSpinner(os.Stderr, fmt.Sprintf("building %d target(s)...", nTargets), !verbose && !jsonOut)
+	buildStart := time.Now()
 	res, err := builder.Build(ctx, builder.Options{
 		Packages:     pkgs,
 		Output:       output,
 		Targets:      sel.Targets,
 		TinyGo:       tinygo,
+		CGO:          cgo,
 		GoFlags:      goFlags,
 		KeepSymbols:  keepSymbols,
 		Reproducible: reproducible,
@@ -398,22 +451,67 @@ func runBuild(args []string) error {
 			Compression:      comp,
 			CompressionLevel: compLevel,
 			NoControlFlags:   noControlFlags,
-			AutoAssimilate: autoAssimilate,
-			NoLoader:       noLoader,
-			FastWindows:    fastWindows,
-			NoWineEscape:   noWineEscape,
-			BIOS:           sel.BIOS,
-			BIOSCode:       biosCode,
-			BIOSMessage:    biosMessage,
-			ExtraAssets:    assets,
-			Metadata:       metadata,
+			AutoAssimilate:   autoAssimilate,
+			NoLoader:         noLoader,
+			FastWindows:      fastWindows,
+			NoWineEscape:     noWineEscape,
+			BIOS:             sel.BIOS,
+			BIOSCode:         biosCode,
+			BIOSMessage:      biosMessage,
+			ExtraAssets:      assets,
+			Metadata:         metadata,
 		},
 	})
+	spin.Stop()
 	if err != nil {
 		return err
 	}
-	if verbose && res.Manifest != nil {
-		fmt.Fprintf(os.Stderr, "go-ape: built %s (%s, %d targets)\n", res.Output, humanBytes(res.Size), len(res.Manifest.Entries))
+	if jsonOut {
+		out := struct {
+			Output      string              `json:"output"`
+			Size        int64               `json:"size"`
+			Format      string              `json:"format,omitempty"`
+			CapeVersion int                 `json:"cape_version,omitempty"`
+			Compression ape.Compression     `json:"compression,omitempty"`
+			Entries     []ape.ManifestEntry `json:"entries,omitempty"`
+		}{
+			Output: res.Output,
+			Size:   res.Size,
+		}
+		if res.Manifest != nil {
+			out.Format = res.Manifest.Format
+			out.CapeVersion = res.Manifest.CapeVersion
+			out.Compression = res.Manifest.Compression
+			out.Entries = res.Manifest.Entries
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	} else if res.Manifest != nil {
+		var totalRaw int64
+		for _, e := range res.Manifest.Entries {
+			totalRaw += e.UncompressedSize
+		}
+		ui := newUI(os.Stderr)
+		elapsed := time.Since(buildStart)
+		durStr := fmt.Sprintf("%dms", elapsed.Milliseconds())
+		if elapsed >= time.Second {
+			durStr = fmt.Sprintf("%.2fs", elapsed.Seconds())
+		}
+		codec := string(res.Manifest.Compression)
+		if res.Manifest.CapeVersion > 0 {
+			codec += fmt.Sprintf(" v%d", res.Manifest.CapeVersion)
+		}
+		meta := fmt.Sprintf("%d targets · %s", len(res.Manifest.Entries), codec)
+		if totalRaw > res.Size {
+			savedPct := float64(totalRaw-res.Size) * 100 / float64(totalRaw)
+			meta += fmt.Sprintf(" · %.1f%% saved", savedPct)
+		}
+		fmt.Fprintf(os.Stderr, "\n  %s  %s  %s\n\n%s bundle %d target(s)\n",
+			ui.bold(res.Output), ui.boldGreen(humanBytes(res.Size)), ui.dim("("+meta+")"),
+			ui.dim("["+durStr+"]"), len(res.Manifest.Entries))
 	}
 	if res.Manifest != nil && res.Manifest.HasWindowsPE {
 		warnLinuxBinfmtMZConflict(res.Output)
@@ -449,7 +547,7 @@ func runPack(args []string) error {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
-			printUsage(os.Stdout)
+			printCommandHelp(os.Stdout, "build")
 			return nil
 		case arg == "-o" || arg == "--output":
 			if i+1 >= len(args) {
@@ -509,6 +607,22 @@ func runPack(args []string) error {
 				return err
 			}
 			assets = append(assets, a)
+		case arg == "--asset-dir":
+			if i+1 >= len(args) {
+				return errors.New("--asset-dir requires [zip-prefix=]dir-path")
+			}
+			i++
+			da, err := loadAssetDirArg(args[i])
+			if err != nil {
+				return err
+			}
+			assets = append(assets, da...)
+		case strings.HasPrefix(arg, "--asset-dir="):
+			da, err := loadAssetDirArg(strings.TrimPrefix(arg, "--asset-dir="))
+			if err != nil {
+				return err
+			}
+			assets = append(assets, da...)
 		case arg == "--metadata":
 			if i+1 >= len(args) {
 				return errors.New("--metadata requires key=value")
@@ -621,15 +735,15 @@ func runPack(args []string) error {
 		Compression:      comp,
 		CompressionLevel: compLevel,
 		NoControlFlags:   noControlFlags,
-		AutoAssimilate: autoAssimilate,
-		NoLoader:       noLoader,
-		FastWindows:    fastWindows,
-		NoWineEscape:   noWineEscape,
-		BIOS:           biosFlag,
-		BIOSCode:       biosCode,
-		BIOSMessage:    biosMessage,
-		ExtraAssets:    assets,
-		Metadata:       metadata,
+		AutoAssimilate:   autoAssimilate,
+		NoLoader:         noLoader,
+		FastWindows:      fastWindows,
+		NoWineEscape:     noWineEscape,
+		BIOS:             biosFlag,
+		BIOSCode:         biosCode,
+		BIOSMessage:      biosMessage,
+		ExtraAssets:      assets,
+		Metadata:         metadata,
 	})
 	if err != nil {
 		return err
@@ -638,7 +752,8 @@ func runPack(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s (%s, %d targets)\n", output, humanBytes(info.Size()), len(manifest.Entries))
+	ui := newUI(os.Stdout)
+	fmt.Printf("%s packed %s (%s, %d targets)\n", ui.green("✓"), ui.bold(output), humanBytes(info.Size()), len(manifest.Entries))
 	if manifest != nil && manifest.HasWindowsPE {
 		warnLinuxBinfmtMZConflict(output)
 	}
@@ -691,7 +806,7 @@ func runInspect(args []string) error {
 	var path string
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
-			printUsage(os.Stdout)
+			printCommandHelp(os.Stdout, "inspect")
 			return nil
 		}
 		if arg == "--json" {
@@ -728,55 +843,74 @@ func runInspect(args []string) error {
 		printInspectTree(path, totalSize, manifest)
 		return nil
 	}
-	fmt.Printf("File:          %s (%s)\n", path, humanBytes(totalSize))
-	fmt.Printf("Format:        %s\n", manifest.Format)
-	fmt.Printf("Windows PE:    %v", manifest.HasWindowsPE)
+	ui := newUI(os.Stdout)
+	kv := func(label, val string) {
+		fmt.Printf("%s %s\n", ui.dim(fmt.Sprintf("%-14s", label)), val)
+	}
+	kv("File:", fmt.Sprintf("%s %s", ui.bold(path), ui.dim("("+humanBytes(totalSize)+")")))
+	fmtStr := manifest.Format
+	if manifest.CapeVersion > 0 {
+		fmtStr += fmt.Sprintf(" (CAPE v%d)", manifest.CapeVersion)
+	}
+	kv("Format:", fmtStr)
+	peVal := fmt.Sprintf("%v", manifest.HasWindowsPE)
 	if manifest.HasWindowsPE {
-		fmt.Printf(" (e_lfanew=%#x, size=%s)", manifest.PEOffset, humanBytes(manifest.PESize))
+		peVal += ui.dim(fmt.Sprintf(" (e_lfanew=%#x, size=%s)", manifest.PEOffset, humanBytes(manifest.PESize)))
 	}
-	fmt.Println()
+	kv("Windows PE:", peVal)
 	if manifest.HasBIOS {
-		fmt.Println("BIOS MBR:      true (sector 0, 0x55AA)")
+		kv("BIOS MBR:", ui.green("true")+ui.dim(" (sector 0, 0x55AA)"))
 	}
-	fmt.Printf("Compression:   %s\n", manifest.Compression)
-	fmt.Printf("Control Flags: %v\n", manifest.ControlFlags)
+	kv("Compression:", ui.cyan(string(manifest.Compression)))
+	kv("Control Flags:", fmt.Sprintf("%v", manifest.ControlFlags))
 	if manifest.AutoAssimilate {
-		fmt.Println("Auto-Assimilate: true")
+		kv("Auto-Assimilate:", ui.cyan("true"))
 	}
 	if len(manifest.Metadata) > 0 {
-		fmt.Println("Metadata:")
+		fmt.Println(ui.bold(ui.cyan("Metadata:")))
 		keys := make([]string, 0, len(manifest.Metadata))
 		for k := range manifest.Metadata {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			fmt.Printf("  %s=%s\n", k, manifest.Metadata[k])
+			fmt.Printf("  %s=%s\n", ui.bold(k), manifest.Metadata[k])
 		}
 	}
-	fmt.Println("Targets:")
+	fmt.Println(ui.bold(ui.cyan("Targets:")))
 	for _, e := range manifest.Entries {
 		delta := ""
 		if e.DictSize > 0 {
 			if e.DictCompressed {
-				delta = fmt.Sprintf(" [delta:%s]", e.Compression)
+				delta = ui.dim(fmt.Sprintf(" [delta:%s]", e.Compression))
 			} else {
-				delta = " [delta:pe]"
+				delta = ui.dim(" [delta:pe]")
 			}
 		}
 		shortSHA := e.SHA256
 		if len(shortSHA) > 16 {
 			shortSHA = shortSHA[:16]
 		}
-		fmt.Printf("  %-15s %-4s  comp=%-4s  offset=%-10d  stored=%-10s  raw=%-10s  sha256=%s%s\n",
-			e.OS+"/"+e.Arch, e.Role, e.Compression, e.Offset, humanBytes(e.CompressedSize), humanBytes(e.UncompressedSize), shortSHA, delta)
+		fmt.Printf("  %s %s  %s  %s  %s  %s  %s%s\n",
+			ui.bold(fmt.Sprintf("%-15s", e.OS+"/"+e.Arch)),
+			ui.dim(fmt.Sprintf("%-4s", e.Role)),
+			ui.cyan(fmt.Sprintf("comp=%-4s", e.Compression)),
+			ui.dim(fmt.Sprintf("offset=%-10d", e.Offset)),
+			fmt.Sprintf("stored=%-10s", humanBytes(e.CompressedSize)),
+			ui.dim(fmt.Sprintf("raw=%-10s", humanBytes(e.UncompressedSize))),
+			ui.dim("sha256="+shortSHA), delta)
 	}
 	return nil
 }
 
 func printInspectTree(path string, totalSize int64, manifest *ape.Manifest) {
-	fmt.Printf("File:        %s (%s)\n", path, humanBytes(totalSize))
-	fmt.Printf("Format:      %s  compression=%s\n", manifest.Format, manifest.Compression)
+	ui := newUI(os.Stdout)
+	fmt.Printf("%s %s %s\n", ui.dim("File:       "), ui.bold(path), ui.dim("("+humanBytes(totalSize)+")"))
+	compLabel := string(manifest.Compression)
+	if manifest.CapeVersion > 0 {
+		compLabel += fmt.Sprintf(" v%d", manifest.CapeVersion)
+	}
+	fmt.Printf("%s %s  %s\n", ui.dim("Format:     "), manifest.Format, ui.cyan("compression="+compLabel))
 
 	n := len(manifest.Entries)
 	byOffset := make(map[int64]int, n)
@@ -844,9 +978,14 @@ func printInspectTree(path string, totalSize int64, manifest *ape.Manifest) {
 		} else if e.Filter != "" {
 			detail = fmt.Sprintf("  [%s]", e.Filter)
 		}
-		fmt.Printf("%s%s%-15s%-7s  raw %-10s -> stored %-10s (%5.1f%%)%s\n",
-			prefix, conn, e.OS+"/"+e.Arch, tag,
-			humanBytes(e.UncompressedSize), humanBytes(e.CompressedSize), ratio, detail)
+		pctStr := fmt.Sprintf("(%.1f%%)", ratio)
+		fmt.Printf("%s%s%s%s  %s %s %s %s %s%s\n",
+			ui.dim(prefix), ui.dim(conn),
+			ui.bold(fmt.Sprintf("%-15s", e.OS+"/"+e.Arch)),
+			ui.dim(fmt.Sprintf("%-7s", tag)),
+			ui.dim("raw"), fmt.Sprintf("%-10s", humanBytes(e.UncompressedSize)),
+			ui.dim("→ stored"), ui.bold(fmt.Sprintf("%-10s", humanBytes(e.CompressedSize))),
+			ui.green(fmt.Sprintf("%8s", pctStr)), ui.dim(detail))
 		for ci, ch := range children[idx] {
 			walk(ch, nextPrefix, ci == len(children[idx])-1)
 		}
@@ -860,11 +999,12 @@ func printInspectTree(path string, totalSize int64, manifest *ape.Manifest) {
 		pct := 100.0 * float64(totalSize) / float64(totalRaw)
 		saved := totalRaw - totalSize
 		if saved > 0 {
-			fmt.Printf("\nTotal raw: %s -> APE: %s (%.1f%%, saved %s across %d targets)\n",
-				humanBytes(totalRaw), humanBytes(totalSize), pct, humanBytes(saved), n)
+			fmt.Printf("\n%s %s %s %s %s\n",
+				ui.dim("Total raw:"), humanBytes(totalRaw), ui.dim("→ APE:"), ui.bold(humanBytes(totalSize)),
+				ui.green(fmt.Sprintf("(%.1f%%, saved %s across %d targets)", pct, humanBytes(saved), n)))
 		} else {
-			fmt.Printf("\nTotal raw: %s -> APE: %s (%.1f%% across %d targets)\n",
-				humanBytes(totalRaw), humanBytes(totalSize), pct, n)
+			fmt.Printf("\n%s %s %s %s (%.1f%% across %d targets)\n",
+				ui.dim("Total raw:"), humanBytes(totalRaw), ui.dim("→ APE:"), ui.bold(humanBytes(totalSize)), pct, n)
 		}
 	}
 }
@@ -882,7 +1022,7 @@ func runBench(args []string) error {
 		}
 		switch {
 		case arg == "-h" || arg == "--help":
-			printUsage(os.Stdout)
+			printCommandHelp(os.Stdout, "bench")
 			return nil
 		case arg == "-n" || arg == "--runs":
 			if i+1 >= len(args) {
@@ -1030,7 +1170,7 @@ func runBench(args []string) error {
 		return (d[m-1] + d[m]) / 2
 	}
 	p95 := func(d []time.Duration) time.Duration {
-		idx := (len(d)*95 + 99) / 100 - 1
+		idx := (len(d)*95+99)/100 - 1
 		if idx < 0 {
 			idx = 0
 		}
@@ -1053,28 +1193,69 @@ func runBench(args []string) error {
 		apeSize = info.Size()
 	}
 
-	fmt.Printf("Target: %s  (%d runs, %d warmup, compression=%s)\n", host, runs, warmup, manifest.Compression)
-	fmt.Printf("  %-8s  median %-10s  min %-10s  p95 %-10s  size %s\n",
-		"native", fmtMs(natMed), fmtMs(nativeDurs[0]), fmtMs(p95(nativeDurs)), humanBytes(int64(len(nativeBytes))))
-	fmt.Printf("  %-8s  median %-10s  min %-10s  p95 %-10s  size %s\n",
-		"ape", fmtMs(apeMed), fmtMs(apeDurs[0]), fmtMs(p95(apeDurs)), humanBytes(apeSize))
-	fmt.Printf("Overhead:  %+.2f ms median\n", float64(overhead)/float64(time.Millisecond))
+	ui := newUI(os.Stdout)
+	fmt.Printf("%s %s  %s\n", ui.dim("Target:"), ui.bold(host.String()), ui.dim(fmt.Sprintf("(%d runs, %d warmup, compression=%s)", runs, warmup, manifest.Compression)))
+	fmt.Printf("  %s  median %s  min %s  p95 %s  size %s\n",
+		ui.dim(fmt.Sprintf("%-8s", "native")),
+		ui.bold(fmt.Sprintf("%-10s", fmtMs(natMed))),
+		ui.dim(fmt.Sprintf("%-10s", fmtMs(nativeDurs[0]))),
+		ui.dim(fmt.Sprintf("%-10s", fmtMs(p95(nativeDurs)))),
+		humanBytes(int64(len(nativeBytes))))
+	fmt.Printf("  %s  median %s  min %s  p95 %s  size %s\n",
+		ui.cyan(fmt.Sprintf("%-8s", "ape")),
+		ui.bold(ui.cyan(fmt.Sprintf("%-10s", fmtMs(apeMed)))),
+		ui.dim(fmt.Sprintf("%-10s", fmtMs(apeDurs[0]))),
+		ui.dim(fmt.Sprintf("%-10s", fmtMs(p95(apeDurs)))),
+		ui.bold(humanBytes(apeSize)))
+	fmt.Printf("%s  %s\n", ui.dim("Overhead:"), ui.green(fmt.Sprintf("%+.2f ms median", float64(overhead)/float64(time.Millisecond))))
 	return nil
 }
 
 func runVerify(args []string) error {
-	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		printUsage(os.Stdout)
+	var pubSpec, filePath string
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "-h" || args[i] == "--help":
+			printCommandHelp(os.Stdout, "verify")
+			return nil
+		case args[i] == "--pubkey" || args[i] == "-k":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s requires a public key file or hex string", args[i])
+			}
+			i++
+			pubSpec = args[i]
+		case strings.HasPrefix(args[i], "--pubkey="):
+			pubSpec = strings.TrimPrefix(args[i], "--pubkey=")
+		case strings.HasPrefix(args[i], "-"):
+			return fmt.Errorf("unknown flag %q", args[i])
+		default:
+			if filePath != "" {
+				return fmt.Errorf("unexpected argument %q", args[i])
+			}
+			filePath = args[i]
+		}
+	}
+	if filePath == "" {
+		return errors.New("usage: go-ape verify [--pubkey <file|hex>] <file>")
+	}
+	ui := newUI(os.Stdout)
+	if pubSpec != "" {
+		pub, err := loadPublicKeyArg(pubSpec)
+		if err != nil {
+			return err
+		}
+		manifest, err := ape.VerifySignature(filePath, pub)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s %s (%s, %d verified targets, ed25519 signature valid)\n", ui.green("✓"), ui.bold(filePath), manifest.Format, len(manifest.Entries))
 		return nil
 	}
-	if len(args) != 1 {
-		return errors.New("verify requires one file path")
-	}
-	manifest, err := ape.Verify(args[0])
+	manifest, err := ape.Verify(filePath)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("OK: %s (%s, %d verified targets)\n", args[0], manifest.Format, len(manifest.Entries))
+	fmt.Printf("%s %s (%s, %d verified targets)\n", ui.green("✓"), ui.bold(filePath), manifest.Format, len(manifest.Entries))
 	return nil
 }
 
@@ -1082,7 +1263,7 @@ func runExtract(args []string) error {
 	var file, targetStr, outPath string
 	for i := 0; i < len(args); i++ {
 		if args[i] == "-h" || args[i] == "--help" {
-			printUsage(os.Stdout)
+			printCommandHelp(os.Stdout, "extract")
 			return nil
 		}
 		if args[i] == "-o" || args[i] == "--output" {
@@ -1136,7 +1317,7 @@ func runExtract(args []string) error {
 
 func runInstallLoader(args []string) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		printUsage(os.Stdout)
+		printCommandHelp(os.Stdout, "install-loader")
 		return nil
 	}
 	cacheDir := ""
@@ -1156,7 +1337,7 @@ func runInstallLoader(args []string) error {
 
 func runInstallBinfmt(args []string) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		printUsage(os.Stdout)
+		printCommandHelp(os.Stdout, "install-binfmt")
 		return nil
 	}
 	loaderPath := ""
@@ -1176,7 +1357,7 @@ func runInstallBinfmt(args []string) error {
 
 func runUninstallBinfmt(args []string) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		printUsage(os.Stdout)
+		printCommandHelp(os.Stdout, "uninstall-binfmt")
 		return nil
 	}
 	if len(args) != 0 {

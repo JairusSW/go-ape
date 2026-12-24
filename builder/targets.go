@@ -43,6 +43,23 @@ type Selection struct {
 	BIOS    bool
 }
 
+// MaxTargets returns all 27 supported OS/Arch targets in deterministic order.
+func MaxTargets() []ape.Target {
+	out := make([]ape.Target, 0, 27)
+	for _, osName := range AllOSes {
+		if osName == "bios" {
+			continue
+		}
+		for _, arch := range AllArches {
+			t := ape.Target{OS: osName, Arch: arch}
+			if ValidateTarget(t) == nil {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
 // DefaultTargets returns the standard 6-platform APE matrix covering
 // Windows (x64 & ARM64), Linux (x64 & ARM64), and macOS (Intel & Apple Silicon).
 func DefaultTargets() []ape.Target {
@@ -112,9 +129,10 @@ func ResolveTargets(osSpec, archSpec, targetsSpec string) (Selection, error) {
 
 // ParseTargetList parses a comma-separated list of os/arch targets (or preset names).
 // Supported presets:
-//   - "default": windows/amd64, windows/arm64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64
-//   - "all":     default + freebsd/amd64, freebsd/arm64, openbsd/amd64, openbsd/arm64, netbsd/amd64, netbsd/arm64, linux/riscv64
-//   - "unix":    linux/amd64, linux/arm64, darwin/amd64, darwin/arm64
+//   - "default": windows/amd64, windows/arm64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 (6 targets)
+//   - "unix":    linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 (4 targets)
+//   - "all":     default + freebsd/{amd64,arm64}, openbsd/{amd64,arm64}, netbsd/{amd64,arm64}, linux/riscv64 + bios (14 targets)
+//   - "max":     all 27 supported OS/Arch targets + bios (28 targets)
 func ParseTargetList(spec string) ([]ape.Target, error) {
 	sel, err := parseTargetListSelection(spec)
 	if err != nil {
@@ -148,6 +166,11 @@ func parseTargetListSelection(spec string) (Selection, error) {
 				ape.Target{OS: "netbsd", Arch: "arm64"},
 			),
 			BIOS: true,
+		}, nil
+	case "max":
+		return Selection{
+			Targets: MaxTargets(),
+			BIOS:    true,
 		}, nil
 	}
 
@@ -227,8 +250,8 @@ func parseArchList(spec string) ([]string, error) {
 	if spec == "" || strings.EqualFold(spec, "default") {
 		return append([]string(nil), DefaultArches...), nil
 	}
-	if strings.EqualFold(spec, "all") {
-		return []string{"amd64", "arm64", "riscv64"}, nil
+	if strings.EqualFold(spec, "all") || strings.EqualFold(spec, "max") {
+		return append([]string(nil), AllArches...), nil
 	}
 	parts := strings.Split(spec, ",")
 	seen := map[string]bool{}

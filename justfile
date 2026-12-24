@@ -8,6 +8,10 @@ default:
 build out="go-ape":
     go build -o {{out}} ./cmd/go-ape
 
+# Build and install the local go-ape CLI into ~/.go-ape/bin (plus PATH & host fast-loader)
+install-local *args:
+    go run ./cmd/go-ape install {{args}}
+
 # Run go vet across the repo and corpora
 vet:
     go vet ./...
@@ -31,7 +35,7 @@ corpora-list:
     @echo "---"
     @echo "Total: $(find corpora -name main.go | wc -l | tr -d ' ') programs"
 
-# Rebuild all 12 embedded native C fast-loaders (requires clang, lld, lld-link, lipo, codesign)
+# Rebuild all 21 embedded native C fast-loaders (requires clang, lld, lld-link, lipo, codesign)
 loaders:
     make -C loader clean all
     ls -lh ape/loaders/

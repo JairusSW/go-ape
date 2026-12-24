@@ -36,6 +36,8 @@ type Options struct {
 	Targets []ape.Target
 	// TinyGo uses the TinyGo compiler instead of the standard Go toolchain.
 	TinyGo bool
+	// CGO enables CGO_ENABLED=1 builds; cross-OS Linux/Windows targets automatically use `zig cc`.
+	CGO bool
 	// GoTool overrides the "go" executable path.
 	GoTool string
 	// TinyGoTool overrides the "tinygo" executable path.
@@ -319,7 +321,23 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		"GOOS=" + t.OS,
 		"GOARCH=" + t.Arch,
 	}
-	if !opts.TinyGo && !enabledFlag(append(append([]string(nil), opts.GoFlags...), targetFlags...), "-race") {
+	if opts.CGO && !opts.TinyGo {
+		envOverrides = append(envOverrides, "CGO_ENABLED=1")
+		if t.OS != runtime.GOOS || t.Arch != runtime.GOARCH {
+			zigTriple, ok := zigTargetTriple(t)
+			if !ok {
+				return fmt.Errorf("auto-CGO cross-build for %s is not supported via zig cc (build natively on %s and combine with `go-ape pack`)", t, t.OS)
+			}
+			zigPath, zerr := exec.LookPath("zig")
+			if zerr != nil {
+				return fmt.Errorf("auto-CGO cross-build for %s requires `zig` on PATH (install Zig or build natively and combine with `go-ape pack`)", t)
+			}
+			envOverrides = append(envOverrides,
+				"CC="+zigPath+" cc -target "+zigTriple,
+				"CXX="+zigPath+" c++ -target "+zigTriple,
+			)
+		}
+	} else if !opts.TinyGo && !enabledFlag(append(append([]string(nil), opts.GoFlags...), targetFlags...), "-race") {
 		envOverrides = append(envOverrides, "CGO_ENABLED=0")
 	}
 	envOverrides = append(envOverrides, opts.Env...)
@@ -572,4 +590,25 @@ func findLLVMStrip() string {
 		}
 	}
 	return ""
+}
+
+func zigTargetTriple(t ape.Target) (string, bool) {
+	switch t.OS + "/" + t.Arch {
+	case "linux/amd64":
+		return "x86_64-linux-musl", true
+	case "linux/arm64":
+		return "aarch64-linux-musl", true
+	case "linux/386":
+		return "x86-linux-musl", true
+	case "linux/arm":
+		return "arm-linux-musleabihf", true
+	case "linux/riscv64":
+		return "riscv64-linux-musl", true
+	case "windows/amd64":
+		return "x86_64-windows-gnu", true
+	case "windows/arm64":
+		return "aarch64-windows-gnu", true
+	default:
+		return "", false
+	}
 }
