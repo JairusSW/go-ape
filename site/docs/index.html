@@ -290,7 +290,7 @@ go-ape build --level best --reproducible -o release.com .</div>
     <li><b>Build natively per OS (or in CI) and join with <code>go-ape pack</code></b> — works for every C library with zero cross-compiler setup.</li>
     <li><b>Cross-compile from one machine with <code>zig cc</code></b> — great for Linux and Windows targets without VMs.</li>
   </ol>
-  <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Only using CGO for SQLite or WebAssembly? Pure-Go drop-ins like <code>modernc.org/sqlite</code> and <code>wazero</code> let you keep single-command <code>go-ape build</code> with zero C toolchains.</p></div></div>
+  <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Only using CGO for SQLite or WebAssembly? Pure-Go drop-ins like <code>modernc.org/sqlite</code> and <a href="https://wago.sh">wago</a> let you keep single-command <code>go-ape build</code> with zero C toolchains.</p></div></div>
 
   <h2>Tutorial: native builds + go-ape pack</h2>
   <p>This is the most reliable workflow for any CGO project.</p>
