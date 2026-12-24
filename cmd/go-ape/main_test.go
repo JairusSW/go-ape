@@ -8,6 +8,15 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,7 +93,7 @@ func main() { fmt.Printf("cli-ok:%v\n", os.Args[1:]) }
 	if info, err := os.Stat(extracted); err != nil || info.Size() == 0 {
 		t.Fatalf("extracted binary invalid: %v, %v", info, err)
 	}
-	for _, sub := range []string{"pack", "inspect", "verify", "extract", "bench", "install", "install-loader", "install-binfmt", "uninstall-binfmt"} {
+	for _, sub := range []string{"pack", "inspect", "verify", "extract", "bench", "install", "update", "uninstall", "install-loader", "install-binfmt", "uninstall-binfmt"} {
 		if err := run([]string{sub, "--help"}); err != nil {
 			t.Fatalf("go-ape %s --help: %v", sub, err)
 		}
@@ -250,7 +259,82 @@ func TestInstallSubcommand(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binName = "go-ape.exe"
 	}
-	if info, err := os.Stat(filepath.Join(destDir, binName)); err != nil || info.Size() == 0 {
+	binPath := filepath.Join(destDir, binName)
+	if info, err := os.Stat(binPath); err != nil || info.Size() == 0 {
 		t.Fatalf("installed binary missing or empty: info=%v err=%v", info, err)
+	}
+
+	// Test `go-ape update` against a mock GitHub Releases server with checksum verification.
+	fakePayload := []byte("#!/bin/sh\necho updated-9.9.9\n")
+	var archiveBuf bytes.Buffer
+	ext := "tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = "zip"
+		zw := zip.NewWriter(&archiveBuf)
+		w, err := zw.Create(binName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(fakePayload); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		gw := gzip.NewWriter(&archiveBuf)
+		tw := tar.NewWriter(gw)
+		if err := tw.WriteHeader(&tar.Header{Name: binName, Mode: 0o755, Size: int64(len(fakePayload))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(fakePayload); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archiveBytes := archiveBuf.Bytes()
+	archiveSum := sha256.Sum256(archiveBytes)
+	assetName := fmt.Sprintf("go-ape_9.9.9_%s_%s.%s", runtime.GOOS, runtime.GOARCH, ext)
+	sumsTxt := fmt.Sprintf("%s  %s\n", hex.EncodeToString(archiveSum[:]), assetName)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v9.9.9"}`))
+		case "/dl/download/v9.9.9/checksums.txt":
+			_, _ = w.Write([]byte(sumsTxt))
+		case "/dl/download/v9.9.9/" + assetName:
+			_, _ = w.Write(archiveBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("GOAPE_API_URL", srv.URL+"/api")
+	t.Setenv("GOAPE_DOWNLOAD_BASE", srv.URL+"/dl")
+
+	if err := run([]string{"update", "--check"}); err != nil {
+		t.Fatalf("go-ape update --check: %v", err)
+	}
+	if err := run([]string{"update", "--dir", destDir}); err != nil {
+		t.Fatalf("go-ape update: %v", err)
+	}
+	got, err := os.ReadFile(binPath)
+	if err != nil || !bytes.Equal(got, fakePayload) {
+		t.Fatalf("updated binary content mismatch: err=%v got=%q", err, got)
+	}
+
+	// Test `go-ape uninstall --dir <destDir> --keep-cache`.
+	if err := run([]string{"uninstall", "--dir", destDir, "--keep-cache"}); err != nil {
+		t.Fatalf("go-ape uninstall: %v", err)
+	}
+	if _, err := os.Stat(binPath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed after uninstall, got err=%v", binPath, err)
 	}
 }

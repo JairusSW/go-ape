@@ -30,7 +30,7 @@ import (
 	"github.com/JairusSW/go-ape/builder"
 )
 
-var defaultVersion = "0.2.0"
+var defaultVersion = "0.3.0"
 
 func goapeVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
@@ -66,6 +66,10 @@ func run(args []string) error {
 		return runBench(args[1:])
 	case "install":
 		return runInstall(args[1:])
+	case "update":
+		return runUpdate(args[1:])
+	case "uninstall":
+		return runUninstall(args[1:])
 	case "install-loader":
 		return runInstallLoader(args[1:])
 	case "install-binfmt":
@@ -95,6 +99,8 @@ Usage:
   go-ape extract <file> <os/arch>     Extract one native platform binary from an APE file
   go-ape bench [flags] <file> [-- a]  Benchmark warm startup latency of an APE vs extracted native binary
   go-ape install [--dir <path>]       Install go-ape into ~/.go-ape/bin and add it to PATH
+  go-ape update [--version <vX.Y.Z>]  Update go-ape to the latest (or specified) GitHub release
+  go-ape uninstall [--dir <path>]     Remove go-ape, its PATH entry, and cached fast-loader
   go-ape install-loader [dir]         Install shared native fast-loader for zero-fork cold starts
   go-ape install-binfmt [path]        Register go-ape native loader with Linux binfmt_misc (zero /bin/sh overhead)
   go-ape uninstall-binfmt             Unregister go-ape from Linux binfmt_misc

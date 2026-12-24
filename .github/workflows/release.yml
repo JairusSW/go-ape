@@ -41,8 +41,10 @@ jobs:
           LDFLAGS="-s -w -X main.defaultVersion=${VERSION}"
           go build -trimpath -ldflags="${LDFLAGS}" -o dist/go-ape-host ./cmd/go-ape
 
-          # Universal 5-platform APE binary of go-ape itself
-          ./dist/go-ape-host build -trimpath -ldflags="${LDFLAGS}" -o dist/go-ape.com ./cmd/go-ape
+          # Universal 6-platform APE binary of go-ape itself (dogfooding dual Windows amd64+arm64 + reproducible)
+          ./dist/go-ape-host build --reproducible \
+            --targets windows/amd64,windows/arm64,darwin/arm64,darwin/amd64,linux/amd64,linux/arm64 \
+            -trimpath -ldflags="${LDFLAGS}" -o dist/go-ape.com ./cmd/go-ape
           ./dist/go-ape-host verify dist/go-ape.com
           rm -f dist/go-ape-host
 

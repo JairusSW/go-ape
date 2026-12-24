@@ -2,6 +2,28 @@
 
 Notable user-facing changes to `go-ape` are recorded here.
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- **CAPE v3 codec & `3e` fast-loaders**: Go 1.20+ `gopclntab` delta + `pctab` de-interleaving (`GO_PCLN`), SSE2 x86-64 BCJ + NEON/SSE2 dictionary copy + bare-spec `GOAPE_NO_SIMD` fallback, O(1) Mach-O `__gopclntab` decode, and unified `capeFrameRanges` EXDiff chunking — smaller binaries and significantly faster startup across macOS, Linux, FreeBSD, and Windows.
+- **Native `windows/arm64` fast-loader + dual `windows/amd64` & `windows/arm64` in one `.com`**:
+  - Ported `loader/loader_windows.c` to `aarch64-pc-windows-msvc` (CAPE, Zstd, and LZMA) for zero-disk-write in-RAM execution on Windows ARM64.
+  - Including both `windows/amd64` and `windows/arm64` in the same `.com` runs `amd64` in-RAM on x64 and automatically detects ARM64 (`IsWow64Process2` → `0xAA64`) to unpack, cache, and run the native ARM64 executable.
+- **All 28 targets in a single `.com` (including Windows + BIOS)**: Automatic two-stage overflow stub keeps the `#z:` native-loader table and zero-fork fast-loader exec inline (`<1.5 KiB`) and stores the deferred POSIX shell body in `.go-ape/stub.sh` whenever >12 targets are packed alongside Windows.
+- **CAPE compression levels (`--level fast|default|best|1-3`, `--fast`)**: `fast`/`1` gives ~3× quicker dev builds, `default`/`2` is balanced CAPE v3, and `best`/`3` pushes maximum compression for releases (`ape.Options.CompressionLevel`, `goape.WithCompressionLevel`).
+- **Reproducible / deterministic builds (`--reproducible`, `goape.WithReproducible`)**: Enforces `-trimpath`, `-buildid=`, and fixed ZIP timestamps (including `.go-ape/assets.zip`) for byte-for-byte reproducible `.com` binaries.
+- **New CLI commands & inspection tools**:
+  - `go-ape inspect --tree <file>`: Visualizes the delta dependency tree, per-target raw vs. stored sizes, compression ratios, filters, and total savings.
+  - `go-ape bench [-n runs] [--warmup n] <file> [-- args...]`: Benchmarks warm startup latency of an APE right next to its extracted native binary on the current host.
+  - `go-ape install`, `go-ape update`, and `go-ape uninstall` plus versioned `install.sh` (`curl -fsSL https://go-ape.jairus.dev/install.sh | sh`) and `install.ps1` (`irm https://go-ape.jairus.dev/install.ps1 | iex`).
+- **Docs site (`go-ape.jairus.dev/docs`) & full CGO tutorial**: Dedicated `Using CGO` guide covering native CI matrices + `go-ape pack`, `zig cc` cross-compilation, and runtime details.
+
+### Changed
+
+- **Zero-fork `--no-loader` / gzip warm starts**: Eliminated `uname` forks on warm `--no-loader` / gzip invocations using `MACHTYPE` on macOS and cached per-host `uname` on Linux.
+- **Release workflow**: `go-ape.com` release artifact is now built with `--reproducible` and includes both `windows/amd64` and `windows/arm64`.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
