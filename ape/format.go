@@ -44,6 +44,9 @@ import (
 const (
 	// FormatVersion identifies the go-ape APE container format.
 	FormatVersion = "go-ape-v1"
+	// CapeVersion identifies the CAPE codec wire format version (v4: 4-stream LUT Huffman,
+	// 2-wave cross-frame dictionary, GRLC Go-symbol-relocating EXDiff, and gopcln4).
+	CapeVersion = 4
 	// ManifestZipPath is the ZIP entry path of the embedded JSON manifest.
 	ManifestZipPath = ".go-ape/manifest.json"
 )
@@ -55,8 +58,9 @@ const (
 	// CompressionZstd stores Zstd + EXDiff + BCJ payloads decoded directly into RAM
 	// by native SIMD loaders (fast builds and fast startup).
 	CompressionZstd Compression = "zstd"
-	// CompressionCape stores custom executable-oriented CAPE (4-way rANS + LZ + EXDiff + BCJ)
-	// payloads decoded directly into RAM at 1+ GB/s with LZMA-class binary sizes (default).
+	// CompressionCape stores custom executable-oriented CAPE v4 (4-stream LUT Huffman +
+	// LZ77 + GRLC symbol-relocating EXDiff + gopcln4 + BCJ) payloads decoded directly into RAM
+	// at 1+ GB/s with smaller binary sizes than LZMA (default).
 	CompressionCape Compression = "cape"
 	// CompressionLZMA stores 4-frame parallel LZMA1 + EXDiff + BCJ payloads decoded
 	// directly into RAM by tiny (~9-35 KiB) native loaders with zero disk writes.
@@ -141,7 +145,7 @@ type Options struct {
 	// Compression selects cape (default), zstd, lzma, gzip, or none for payloads.
 	Compression Compression
 	// CompressionLevel tunes CAPE compression speed vs ratio:
-	// 0 or 2 = default (CAPE v3 balanced), 1 = fast (~3x faster builds), 3 = best (max compression).
+	// 0 or 2 = default (1-wave parallel CAPE v4), 1 = fast (~3x faster builds), 3 = best (2-wave cross-frame dict).
 	CompressionLevel int
 	// NoControlFlags disables the --assimilate and --go-ape-info bootstrapper flags
 	// so every argument is always forwarded verbatim to the Go binary.
@@ -198,17 +202,20 @@ type ManifestEntry struct {
 
 // Manifest is stored in .go-ape/manifest.json inside every go-ape APE executable.
 type Manifest struct {
-	Format         string            `json:"format"`
-	HasWindowsPE   bool              `json:"has_windows_pe"`
-	HasBIOS        bool              `json:"has_bios,omitempty"`
-	PEOffset       uint32            `json:"pe_offset,omitempty"`
-	PEFileChecksum bool              `json:"pe_file_checksum,omitempty"`
-	PESize         int64             `json:"pe_size,omitempty"`
-	Compression    Compression       `json:"compression"`
-	ControlFlags   bool              `json:"control_flags"`
-	AutoAssimilate bool              `json:"auto_assimilate,omitempty"`
-	Entries        []ManifestEntry   `json:"entries"`
-	Metadata       map[string]string `json:"metadata,omitempty"`
+	Format           string            `json:"format"`
+	CapeVersion      int               `json:"cape_version,omitempty"`
+	HasWindowsPE     bool              `json:"has_windows_pe"`
+	HasBIOS          bool              `json:"has_bios,omitempty"`
+	PEOffset         uint32            `json:"pe_offset,omitempty"`
+	PERawBase        uint32            `json:"pe_raw_base,omitempty"`
+	PESectionsSHA256 string            `json:"pe_sections_sha256,omitempty"`
+	PEFileChecksum   bool              `json:"pe_file_checksum,omitempty"`
+	PESize           int64             `json:"pe_size,omitempty"`
+	Compression      Compression       `json:"compression"`
+	ControlFlags     bool              `json:"control_flags"`
+	AutoAssimilate   bool              `json:"auto_assimilate,omitempty"`
+	Entries          []ManifestEntry   `json:"entries"`
+	Metadata         map[string]string `json:"metadata,omitempty"`
 }
 
 const (
@@ -505,17 +512,29 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 	}
 
 	// Stage 3: build manifest & PKZIP overlay starting at len(prefix).
+	capeVer := 0
+	if comp == CompressionCape {
+		capeVer = CapeVersion
+	}
+	var peSectionsSHA string
+	if winPayload != nil && int64(peRawBase) < peSize && peSize <= int64(len(prefix)) {
+		s := sha256.Sum256(prefix[peRawBase:peSize])
+		peSectionsSHA = hex.EncodeToString(s[:])
+	}
 	manifest := &Manifest{
-		Format:         FormatVersion,
-		HasWindowsPE:   winPayload != nil,
-		HasBIOS:        enableBIOS,
-		PEOffset:       peOffset,
-		PESize:         peSize,
-		PEFileChecksum: winPayload != nil,
-		Compression:    comp,
-		ControlFlags:   controlFlags,
-		AutoAssimilate: opts.AutoAssimilate,
-		Metadata:       cloneStringMap(opts.Metadata),
+		Format:           FormatVersion,
+		CapeVersion:      capeVer,
+		HasWindowsPE:     winPayload != nil,
+		HasBIOS:          enableBIOS,
+		PEOffset:         peOffset,
+		PERawBase:        peRawBase,
+		PESectionsSHA256: peSectionsSHA,
+		PEFileChecksum:   winPayload != nil,
+		PESize:           peSize,
+		Compression:      comp,
+		ControlFlags:     controlFlags,
+		AutoAssimilate:   opts.AutoAssimilate,
+		Metadata:         cloneStringMap(opts.Metadata),
 	}
 
 	if enableBIOS {
@@ -824,6 +843,17 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 							exd, err = exdiffCompressLZMA(c.sidx, src)
 						case CompressionCape:
 							exd, err = exdiffCompressCapeLevel(c.sidx, src, isARM64, compLevel)
+							if err == nil && c.baseIdx >= 0 && !c.crossArch && (p.arch == "arm64" || p.arch == "amd64") {
+								if relocPrefix, relocBase, ok := buildGoReloc(prepared[c.baseIdx].rawData, p.rawData, c.dict, isARM64); ok {
+									relocIdx := newSuffixIndex(relocBase)
+									if rexd, rerr := exdiffCompressCapeLevel(relocIdx, src, isARM64, compLevel); rerr == nil && len(relocPrefix)+len(rexd) < len(exd) {
+										comb := make([]byte, len(relocPrefix)+len(rexd))
+										copy(comb, relocPrefix)
+										copy(comb[len(relocPrefix):], rexd)
+										exd = comb
+									}
+								}
+							}
 						default:
 							exd, err = exdiffCompress(c.sidx, src)
 						}
@@ -1238,7 +1268,10 @@ func Verify(path string) (*Manifest, error) {
 		return nil, err
 	}
 	if m.Format != FormatVersion {
-		return nil, fmt.Errorf("ape: unexpected format %q", m.Format)
+		return nil, fmt.Errorf("ape: unexpected format %q (expected %q)", m.Format, FormatVersion)
+	}
+	if m.CapeVersion > CapeVersion {
+		return nil, fmt.Errorf("ape: unsupported CAPE codec version %d (this go-ape supports up to %d; please upgrade go-ape)", m.CapeVersion, CapeVersion)
 	}
 	if m.HasBIOS {
 		if len(data) < biosSectorSize {
@@ -1267,6 +1300,15 @@ func Verify(path string) (*Manifest, error) {
 		}
 		if err := verifyPEChecksum(checksumImage, m.PEOffset); err != nil {
 			return nil, fmt.Errorf("ape: invalid PE image: %w", err)
+		}
+		if m.PESectionsSHA256 != "" {
+			if int64(m.PERawBase) >= m.PESize || m.PESize > int64(len(data)) {
+				return nil, fmt.Errorf("ape: invalid PE raw base bounds (%d..%d)", m.PERawBase, m.PESize)
+			}
+			s := sha256.Sum256(data[m.PERawBase:m.PESize])
+			if got := hex.EncodeToString(s[:]); got != m.PESectionsSHA256 {
+				return nil, fmt.Errorf("ape: Windows PE sections sha256 mismatch (%s != %s)", got, m.PESectionsSHA256)
+			}
 		}
 	}
 	zipEntries := make(map[string]*zip.File, len(zr.File))
@@ -1333,22 +1375,20 @@ func Verify(path string) (*Manifest, error) {
 			return nil, fmt.Errorf("ape: entry %s/%s sha256 mismatch (%s != %s)", entry.OS, entry.Arch, got, entry.SHA256)
 		}
 	}
-	// Verify integrity (CRC32 + deflate stream) of all extra bundled assets in the PKZIP overlay.
+	// Verify integrity (CRC32 + stream) of ALL PKZIP entries, including native loaders
+	// (.go-ape/ldr/*), overflow stub (.go-ape/stub.sh), manifest, signature, and user assets.
 	for _, zf := range zr.File {
-		if zf.Name != ".go-ape/assets.zip" && (zf.Name == ManifestZipPath || strings.HasPrefix(zf.Name, ".go-ape/")) {
-			continue
-		}
 		rc, err := zf.Open()
 		if err != nil {
-			return nil, fmt.Errorf("ape: open extra asset %q: %w", zf.Name, err)
+			return nil, fmt.Errorf("ape: open zip entry %q: %w", zf.Name, err)
 		}
 		_, copyErr := io.Copy(io.Discard, rc)
 		closeErr := rc.Close()
 		if copyErr != nil {
-			return nil, fmt.Errorf("ape: verify extra asset %q: %w", zf.Name, copyErr)
+			return nil, fmt.Errorf("ape: verify zip entry %q: %w", zf.Name, copyErr)
 		}
 		if closeErr != nil {
-			return nil, fmt.Errorf("ape: close extra asset %q: %w", zf.Name, closeErr)
+			return nil, fmt.Errorf("ape: close zip entry %q: %w", zf.Name, closeErr)
 		}
 	}
 	return m, nil
@@ -1363,6 +1403,9 @@ func Extract(path string, target Target) ([]byte, error) {
 	m, err := InspectReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, err
+	}
+	if m.CapeVersion > CapeVersion {
+		return nil, fmt.Errorf("ape: unsupported CAPE codec version %d (this go-ape supports up to %d; please upgrade go-ape)", m.CapeVersion, CapeVersion)
 	}
 	for _, entry := range m.Entries {
 		if entry.OS == target.OS && entry.Arch == target.Arch {

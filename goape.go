@@ -32,9 +32,13 @@ package goape
 
 import (
 	"context"
+	"crypto/ed25519"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/JairusSW/go-ape/ape"
 	"github.com/JairusSW/go-ape/builder"
@@ -43,6 +47,9 @@ import (
 
 // FormatVersion identifies the go-ape APE container format.
 const FormatVersion = ape.FormatVersion
+
+// CapeVersion identifies the CAPE codec wire format version.
+const CapeVersion = ape.CapeVersion
 
 // Core type aliases re-exported so callers only need to import "github.com/JairusSW/go-ape".
 type (
@@ -58,8 +65,9 @@ type (
 
 // Payload compression modes for APE payloads.
 const (
-	// Cape compresses payloads with go-ape's custom executable-oriented CAPE
-	// (4-way rANS + LZ + EXDiff + BCJ) codec for smaller binaries than LZMA and 1+ GB/s decode (default).
+	// Cape compresses payloads with go-ape's custom executable-oriented CAPE v4
+	// (4-stream LUT Huffman + LZ77 + GRLC symbol-relocating EXDiff + gopcln4 + BCJ)
+	// codec for smaller binaries than LZMA and 1+ GB/s decode (default).
 	Cape Compression = ape.CompressionCape
 	// Zstd compresses payloads with Zstd + EXDiff + BCJ, decompressed
 	// directly into RAM by go-ape's native SIMD loaders.
@@ -547,6 +555,78 @@ func InstallLoader(cacheDir string) (string, error) {
 // (requires root on Linux), eliminating /bin/sh startup overhead completely.
 func InstallBinfmt(loaderPath string) (string, error) {
 	return ape.InstallBinfmt(loaderPath)
+}
+
+// WithCGO enables CGO_ENABLED=1 builds (using `zig cc` automatically for Linux/Windows cross-targets).
+func WithCGO() BuildOption {
+	return func(c *buildConfig) error {
+		c.opts.CGO = true
+		return nil
+	}
+}
+
+// WithAssetDir recursively bundles all regular files under dirPath into the APE's PKZIP overlay
+// under zipPrefix (or the directory basename if zipPrefix is empty).
+func WithAssetDir(zipPrefix, dirPath string) BuildOption {
+	return func(c *buildConfig) error {
+		assets, err := LoadAssetDir(zipPrefix, dirPath)
+		if err != nil {
+			return err
+		}
+		c.opts.PackOptions.ExtraAssets = append(c.opts.PackOptions.ExtraAssets, assets...)
+		return nil
+	}
+}
+
+// LoadAssetDir recursively loads all regular files from dirPath into deterministic Asset entries.
+func LoadAssetDir(zipPrefix, dirPath string) ([]Asset, error) {
+	cleanDir := filepath.Clean(dirPath)
+	prefix := strings.Trim(strings.ReplaceAll(zipPrefix, "\\", "/"), "/")
+	if prefix == "" {
+		prefix = filepath.Base(cleanDir)
+	}
+	var out []Asset
+	err := filepath.WalkDir(cleanDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(cleanDir, path)
+		if err != nil {
+			return err
+		}
+		zipPath := prefix + "/" + filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out = append(out, Asset{Path: zipPath, Data: data})
+		return nil
+	})
+	return out, err
+}
+
+// GenerateSigningKey generates a fresh Ed25519 keypair for signing go-ape binaries.
+func GenerateSigningKey() (ed25519.PublicKey, ed25519.PrivateKey, error) {
+	return ape.GenerateSigningKey()
+}
+
+// SignFile verifies path and attaches an Ed25519 signature (.go-ape/signature.sig).
+func SignFile(path string, priv ed25519.PrivateKey) error {
+	return ape.SignFile(path, priv)
+}
+
+// VerifySignature runs full APE integrity verification and verifies the embedded Ed25519 signature.
+func VerifySignature(path string, pub ed25519.PublicKey) (*Manifest, error) {
+	return ape.VerifySignature(path, pub)
 }
 
 // UninstallBinfmt removes the go-ape binfmt_misc registration on Linux.

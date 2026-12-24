@@ -19,12 +19,31 @@ func ExampleBuild() {
 	res, err := goape.Build(context.Background(), "./cmd/myapp", "myapp.com",
 		goape.WithOS("windows,darwin,linux,freebsd,bios"),
 		goape.WithArch("amd64,arm64"),
+		goape.WithReproducible(),
 		goape.WithAsset("assets/banner.txt", []byte("hello")),
 	)
 	if err != nil {
 		panic(err)
 	}
 	fmt.Printf("built %s (%d bytes, %d targets)\n", res.Output, res.Size, len(res.Manifest.Entries))
+}
+
+func ExampleVerify() {
+	m, err := goape.Verify("myapp.com")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("verified %s (%d targets, compression=%s)\n", m.Format, len(m.Entries), m.Compression)
+}
+
+func ExampleInspect() {
+	m, err := goape.Inspect("myapp.com")
+	if err != nil {
+		panic(err)
+	}
+	for _, e := range m.Entries {
+		fmt.Printf("%s/%s: %d -> %d bytes (%s)\n", e.OS, e.Arch, e.UncompressedSize, e.CompressedSize, e.Filter)
+	}
 }
 
 func ExampleOpenZip() {
