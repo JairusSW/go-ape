@@ -8,6 +8,7 @@
 package ape
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,5 +48,29 @@ func TestDetectBinfmtMZConflict(t *testing.T) {
 	}
 	if name, ok := detectBinfmtMZConflictInDir(dir); ok || name != "" {
 		t.Fatalf("disabled wine handler: got (%q, %v), want none", name, ok)
+	}
+}
+
+func TestWineEscapeStubMarker(t *testing.T) {
+	base := stubConfig{
+		heredocTag:   "goape_12345678",
+		hasWindowsPE: true,
+		windowsArch:  "amd64",
+		entries:      []stubEntry{{os: "linux", arch: "amd64", compression: CompressionCape, hasLoader: true, hash16: "0123456789abcdef"}},
+	}
+	sOff, err := renderStub(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sOff) == "" || bytes.Contains(sOff, []byte("\n#w:1\n")) {
+		t.Fatal("default stub must not contain #w:1 marker")
+	}
+	base.wineEscape = true
+	sOn, err := renderStub(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(sOn, []byte("\n#w:1\n")) {
+		t.Fatal("WineEscape stub missing #w:1 marker")
 	}
 }

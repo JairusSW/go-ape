@@ -125,6 +125,7 @@ Build flags (all standard 'go build' flags like -tags, -ldflags, -gcflags, -trim
   --metadata <k=v>                  Attach metadata key=value to .go-ape/manifest.json (repeatable)
   --no-loader                       Do not embed native fast-loader (uses portable POSIX shell extraction)
   --fast-windows                    Embed Windows PE uncompressed at offset 0 for 0ms startup (larger file)
+  --wine-escape                     Detect Wine in Windows loader and hand off to host /bin/sh on Linux (off by default)
   --keep-symbols                    Do not automatically strip debug symbols (-s -w / -no-debug)
   --no-control-flags                Disable --assimilate and --go-ape-info runtime flags
   --auto-assimilate                 Replace binary in-place with native executable on first Unix run (0ms startup thereafter)
@@ -151,6 +152,7 @@ func runBuild(args []string) error {
 		autoAssimilate bool
 		noLoader       bool
 		fastWindows    bool
+		wineEscape     bool
 		verbose        bool
 		jobs           int
 		goFlags        []string
@@ -278,6 +280,8 @@ func runBuild(args []string) error {
 			noLoader = true
 		case arg == "--fast-windows" || arg == "-fast-windows":
 			fastWindows = true
+		case arg == "--wine-escape" || arg == "-wine-escape":
+			wineEscape = true
 		case arg == "--asset":
 			if i+1 >= len(args) {
 				return errors.New("--asset requires [zip-path=]file-path")
@@ -397,6 +401,7 @@ func runBuild(args []string) error {
 			AutoAssimilate: autoAssimilate,
 			NoLoader:       noLoader,
 			FastWindows:    fastWindows,
+			WineEscape:     wineEscape,
 			BIOS:           sel.BIOS,
 			BIOSCode:       biosCode,
 			BIOSMessage:    biosMessage,
@@ -432,6 +437,7 @@ func runPack(args []string) error {
 		autoAssimilate bool
 		noLoader       bool
 		fastWindows    bool
+		wineEscape     bool
 		biosFlag       bool
 		biosCode       []byte
 		biosMessage    string
@@ -485,6 +491,8 @@ func runPack(args []string) error {
 			noLoader = true
 		case arg == "--fast-windows" || arg == "-fast-windows":
 			fastWindows = true
+		case arg == "--wine-escape" || arg == "-wine-escape":
+			wineEscape = true
 		case arg == "--asset":
 			if i+1 >= len(args) {
 				return errors.New("--asset requires [zip-path=]file-path")
@@ -616,6 +624,7 @@ func runPack(args []string) error {
 		AutoAssimilate: autoAssimilate,
 		NoLoader:       noLoader,
 		FastWindows:    fastWindows,
+		WineEscape:     wineEscape,
 		BIOS:           biosFlag,
 		BIOSCode:       biosCode,
 		BIOSMessage:    biosMessage,

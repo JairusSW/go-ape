@@ -126,20 +126,21 @@ typedef HANDLE (*fn_CreateThread)(LPVOID, size_t, DWORD (*)(LPVOID), LPVOID, DWO
 typedef DWORD (*fn_WaitForMultipleObjects)(DWORD, const HANDLE *, BOOL, DWORD);
 typedef uint8_t (*fn_RtlAddFunctionTable)(LPVOID, DWORD, uint64_t);
 typedef BOOL (*fn_FlushInstructionCache)(HANDLE, LPCVOID, size_t);
+typedef DWORD (*fn_GetEnvironmentVariableW)(const WCHAR *, WCHAR *, DWORD);
+typedef WCHAR *(*fn_GetCommandLineW)(void);
+typedef BOOL (*fn_CreateProcessW)(const WCHAR *, WCHAR *, LPVOID, LPVOID, BOOL, DWORD, LPVOID, const WCHAR *, LPVOID, LPVOID);
+typedef DWORD (*fn_WaitForSingleObject)(HANDLE, DWORD);
+typedef BOOL (*fn_GetExitCodeProcess)(HANDLE, DWORD *);
+typedef char *(*fn_wine_get_unix_file_name)(const WCHAR *);
 #if defined(__x86_64__) || defined(_M_X64)
 typedef BOOL (*fn_IsWow64Process2)(HANDLE, uint16_t *, uint16_t *);
-typedef DWORD (*fn_GetEnvironmentVariableW)(const WCHAR *, WCHAR *, DWORD);
 typedef DWORD (*fn_GetTempPathW)(DWORD, WCHAR *);
 typedef BOOL (*fn_CreateDirectoryW)(const WCHAR *, LPVOID);
 typedef BOOL (*fn_WriteFile)(HANDLE, LPCVOID, DWORD, DWORD *, LPVOID);
 typedef BOOL (*fn_MoveFileExW)(const WCHAR *, const WCHAR *, DWORD);
 typedef BOOL (*fn_DeleteFileW)(const WCHAR *);
 typedef DWORD (*fn_GetFileAttributesW)(const WCHAR *);
-typedef WCHAR *(*fn_GetCommandLineW)(void);
 typedef DWORD (*fn_GetCurrentProcessId)(void);
-typedef BOOL (*fn_CreateProcessW)(const WCHAR *, WCHAR *, LPVOID, LPVOID, BOOL, DWORD, LPVOID, const WCHAR *, LPVOID, LPVOID);
-typedef DWORD (*fn_WaitForSingleObject)(HANDLE, DWORD);
-typedef BOOL (*fn_GetExitCodeProcess)(HANDLE, DWORD *);
 #endif
 
 struct win_api {
@@ -160,20 +161,21 @@ struct win_api {
     fn_WaitForMultipleObjects WaitForMultipleObjects;
     fn_RtlAddFunctionTable    RtlAddFunctionTable;
     fn_FlushInstructionCache  FlushInstructionCache;
+    fn_GetEnvironmentVariableW GetEnvironmentVariableW;
+    fn_GetCommandLineW        GetCommandLineW;
+    fn_CreateProcessW         CreateProcessW;
+    fn_WaitForSingleObject    WaitForSingleObject;
+    fn_GetExitCodeProcess     GetExitCodeProcess;
+    fn_wine_get_unix_file_name wine_get_unix_file_name;
 #if defined(__x86_64__) || defined(_M_X64)
     fn_IsWow64Process2        IsWow64Process2;
-    fn_GetEnvironmentVariableW GetEnvironmentVariableW;
     fn_GetTempPathW           GetTempPathW;
     fn_CreateDirectoryW       CreateDirectoryW;
     fn_WriteFile              WriteFile;
     fn_MoveFileExW            MoveFileExW;
     fn_DeleteFileW            DeleteFileW;
     fn_GetFileAttributesW     GetFileAttributesW;
-    fn_GetCommandLineW        GetCommandLineW;
     fn_GetCurrentProcessId    GetCurrentProcessId;
-    fn_CreateProcessW         CreateProcessW;
-    fn_WaitForSingleObject    WaitForSingleObject;
-    fn_GetExitCodeProcess     GetExitCodeProcess;
 #endif
 };
 
@@ -280,20 +282,21 @@ static int init_win_api(struct win_api *api) {
     api->WaitForMultipleObjects = (fn_WaitForMultipleObjects)api->GetProcAddress(k32, "WaitForMultipleObjects");
     api->RtlAddFunctionTable    = (fn_RtlAddFunctionTable)api->GetProcAddress(k32, "RtlAddFunctionTable");
     api->FlushInstructionCache  = (fn_FlushInstructionCache)api->GetProcAddress(k32, "FlushInstructionCache");
+    api->GetEnvironmentVariableW = (fn_GetEnvironmentVariableW)api->GetProcAddress(k32, "GetEnvironmentVariableW");
+    api->GetCommandLineW        = (fn_GetCommandLineW)api->GetProcAddress(k32, "GetCommandLineW");
+    api->CreateProcessW         = (fn_CreateProcessW)api->GetProcAddress(k32, "CreateProcessW");
+    api->WaitForSingleObject    = (fn_WaitForSingleObject)api->GetProcAddress(k32, "WaitForSingleObject");
+    api->GetExitCodeProcess     = (fn_GetExitCodeProcess)api->GetProcAddress(k32, "GetExitCodeProcess");
+    api->wine_get_unix_file_name = (fn_wine_get_unix_file_name)api->GetProcAddress(k32, "wine_get_unix_file_name");
 #if defined(__x86_64__) || defined(_M_X64)
     api->IsWow64Process2        = (fn_IsWow64Process2)api->GetProcAddress(k32, "IsWow64Process2");
-    api->GetEnvironmentVariableW = (fn_GetEnvironmentVariableW)api->GetProcAddress(k32, "GetEnvironmentVariableW");
     api->GetTempPathW           = (fn_GetTempPathW)api->GetProcAddress(k32, "GetTempPathW");
     api->CreateDirectoryW       = (fn_CreateDirectoryW)api->GetProcAddress(k32, "CreateDirectoryW");
     api->WriteFile              = (fn_WriteFile)api->GetProcAddress(k32, "WriteFile");
     api->MoveFileExW            = (fn_MoveFileExW)api->GetProcAddress(k32, "MoveFileExW");
     api->DeleteFileW            = (fn_DeleteFileW)api->GetProcAddress(k32, "DeleteFileW");
     api->GetFileAttributesW     = (fn_GetFileAttributesW)api->GetProcAddress(k32, "GetFileAttributesW");
-    api->GetCommandLineW        = (fn_GetCommandLineW)api->GetProcAddress(k32, "GetCommandLineW");
     api->GetCurrentProcessId    = (fn_GetCurrentProcessId)api->GetProcAddress(k32, "GetCurrentProcessId");
-    api->CreateProcessW         = (fn_CreateProcessW)api->GetProcAddress(k32, "CreateProcessW");
-    api->WaitForSingleObject    = (fn_WaitForSingleObject)api->GetProcAddress(k32, "WaitForSingleObject");
-    api->GetExitCodeProcess     = (fn_GetExitCodeProcess)api->GetProcAddress(k32, "GetExitCodeProcess");
 #endif
 
     if (!api->ExitProcess || !api->GetModuleFileNameW || !api->CreateFileW ||
@@ -953,7 +956,6 @@ static int exec_pe_in_memory(
 
 static WCHAR g_path_buf[32768];
 
-#if defined(__x86_64__) || defined(_M_X64)
 struct win_startupinfo_w {
     DWORD cb;
     WCHAR *lpReserved;
@@ -980,6 +982,84 @@ static size_t wappend_ascii(WCHAR *dst, size_t pos, size_t cap, const char *s) {
     return pos;
 }
 
+static int try_escape_wine(
+    const struct win_api *api,
+    const uint8_t *view, size_t hdr_len,
+    HANDLE hmap, HANDLE hfile
+) {
+    if (!goape_wine_escape((const char *)view, hdr_len)) return -1;
+    if (!api->CreateProcessW || !api->WaitForSingleObject || !api->GetExitCodeProcess || !api->GetCommandLineW) {
+        return -1;
+    }
+    if (api->GetEnvironmentVariableW) {
+        const WCHAR kNoEscape[] = {'G','O','A','P','E','_','N','O','_','W','I','N','E','_','E','S','C','A','P','E',0};
+        WCHAR ev[8];
+        if (api->GetEnvironmentVariableW(kNoEscape, ev, 8) == 1 && ev[0] == '1') {
+            return -1;
+        }
+    }
+    HMODULE ntdll = api->LoadLibraryA("ntdll.dll");
+    if (!ntdll || !api->GetProcAddress(ntdll, "wine_get_version")) {
+        return -1;
+    }
+
+    static WCHAR sh_cmd[32768];
+    size_t pos = 0;
+    pos = wappend_ascii(sh_cmd, pos, 32768, "/bin/sh \"");
+    if (api->wine_get_unix_file_name) {
+        const char *upath = api->wine_get_unix_file_name(g_path_buf);
+        if (!upath || !upath[0]) return -1;
+        pos = wappend_ascii(sh_cmd, pos, 32768, upath);
+    } else if ((g_path_buf[0] == 'Z' || g_path_buf[0] == 'z') && g_path_buf[1] == ':') {
+        for (size_t i = 2; g_path_buf[i] && pos + 1 < 32768; i++) {
+            sh_cmd[pos++] = (g_path_buf[i] == '\\') ? '/' : g_path_buf[i];
+        }
+        sh_cmd[pos] = 0;
+    } else {
+        return -1;
+    }
+    pos = wappend_ascii(sh_cmd, pos, 32768, "\"");
+
+    /* Skip argv[0] in GetCommandLineW() and forward all remaining arguments verbatim. */
+    const WCHAR *cl = api->GetCommandLineW();
+    if (cl) {
+        if (*cl == '"') {
+            cl++;
+            while (*cl && *cl != '"') cl++;
+            if (*cl == '"') cl++;
+        } else {
+            while (*cl && *cl != ' ' && *cl != '\t') cl++;
+        }
+        while (*cl && pos + 1 < 32768) {
+            sh_cmd[pos++] = *cl++;
+        }
+        sh_cmd[pos] = 0;
+    }
+
+    const WCHAR kBinSh[] = {'Z',':','\\','b','i','n','\\','s','h',0};
+    struct win_startupinfo_w si;
+    struct win_procinfo pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = (DWORD)sizeof(si);
+
+    if (!api->CreateProcessW(kBinSh, sh_cmd, NULL, NULL, 1, 0, NULL, NULL, &si, &pi)) {
+        return -1;
+    }
+    api->UnmapViewOfFile(view);
+    api->CloseHandle(hmap);
+    api->CloseHandle(hfile);
+
+    api->WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD rc = 0;
+    api->GetExitCodeProcess(pi.hProcess, &rc);
+    api->CloseHandle(pi.hThread);
+    api->CloseHandle(pi.hProcess);
+    api->ExitProcess(rc);
+    return 0;
+}
+
+#if defined(__x86_64__) || defined(_M_X64)
 static size_t wappend_u32(WCHAR *dst, size_t pos, size_t cap, uint32_t v) {
     char tmp[16];
     int n = 0;
@@ -1139,6 +1219,9 @@ DWORD goape_win_entry(void) {
     }
 
     size_t hdr_len = (size_t)(fsz < 4096 ? fsz : 4096);
+    /* Optional --wine-escape (#w:1): if accidentally launched via Linux Wine binfmt_misc,
+     * hand execution back to host /bin/sh so the native Linux ELF runs instead. */
+    try_escape_wine(&api, view, hdr_len, hmap, hfile);
 #if defined(__x86_64__) || defined(_M_X64)
     /* On Windows ARM64 hosts, if a native windows/arm64 payload (#z:wa) is bundled
      * alongside windows/amd64, extract/cache it and run natively instead of under Prism. */

@@ -45,6 +45,7 @@ type stubConfig struct {
 	biosMessage    string
 	controlFlags   bool
 	autoAssimilate bool
+	wineEscape     bool
 	preserveAssets bool
 	loaderVersion  string
 	assetOffset    int64
@@ -281,6 +282,9 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 
 	if cfg.autoAssimilate {
 		b.WriteString("#a:1\n")
+	}
+	if cfg.wineEscape {
+		b.WriteString("#w:1\n")
 	}
 	// 3. Compact fixed-width #z: metadata table scanned in O(1) by native fast-loaders (ignored by /bin/sh).
 	// Format: #z:<2char> <off:8x><len:8x><raw:8x><comp:1d><doff:8x><dlen:8x><draw:8x><df:1d><hash16>
