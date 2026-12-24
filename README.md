@@ -242,6 +242,22 @@ go-ape build --tinygo --targets darwin/arm64,darwin/amd64,linux/amd64,linux/arm6
 </details>
 
 <details>
+<summary><b>Using CGO (<code>--cgo</code> with <code>zig cc</code> or native builds + <code>pack</code>)</b></summary>
+
+`go-ape build` sets `CGO_ENABLED=0` by default for zero-dependency cross-compilation. For programs that import `"C"`:
+
+- **Single-command auto-CGO** (with `zig` on `PATH` for Linux/Windows cross-targets):
+  ```sh
+  go-ape build --cgo --targets linux/amd64,linux/arm64,windows/amd64,windows/arm64 -o app.com .
+  ```
+- **Native builds per OS + `go-ape pack`** (works for every C library, including macOS SDK / Apple frameworks).
+- Or swap to pure-Go alternatives like `modernc.org/sqlite` or [wago](https://wago.sh) to keep single-command cross-builds.
+
+See the full **[CGO guide](https://go-ape.jairus.dev/docs/#cgo)** for GitHub Actions examples and dynamic linking details.
+
+</details>
+
+<details>
 <summary><b>Pack binaries from any compiler</b></summary>
 
 Pack pre-built binaries from *any* compiler (Go, TinyGo, Rust, Zig, C):
