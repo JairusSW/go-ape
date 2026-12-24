@@ -43,7 +43,8 @@
       "Linux": ["amd64", "arm64", "riscv64", "386", "arm", "ppc64le", "ppc64", "s390x", "loong64"],
       "FreeBSD": ["amd64", "arm64", "riscv64", "386", "arm"],
       "OpenBSD": ["amd64", "arm64", "riscv64", "386", "arm"],
-      "NetBSD": ["amd64", "arm64", "386", "arm"]
+      "NetBSD": ["amd64", "arm64", "386", "arm"],
+      "BIOS": ["386"]
     }
   }
 }

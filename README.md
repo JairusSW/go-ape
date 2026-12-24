@@ -44,7 +44,7 @@
 ```sh
 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 # Pin a specific version:
-GOAPE_VERSION=v0.2.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
+GOAPE_VERSION=v0.3.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 ```
 
 **Windows (PowerShell)** (installs to `%USERPROFILE%\.go-ape\bin` and adds to User `PATH`):
@@ -52,7 +52,7 @@ GOAPE_VERSION=v0.2.0 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 ```powershell
 irm https://go-ape.jairus.dev/install.ps1 | iex
 # Pin a specific version:
-$env:GOAPE_VERSION="v0.2.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+$env:GOAPE_VERSION="v0.3.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```
 
 **With Go** (`go run` installs into `~/.go-ape/bin` and configures `PATH`, or use `go install`):
@@ -129,11 +129,11 @@ Inside the `1.74 MiB` (`1,828,277` bytes) 5-platform `hello.com` APE (v0.2.0, de
 
 Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan APE](https://jart.dev/ape.html):
 
-1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding ~8.9 KiB LZMA (or ~37 KiB Zstd) PE64 loader decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
+1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding PE64 loader (`~18 KiB` CAPE, `~9–14 KiB` LZMA, or `~36–37 KiB` Zstd; native for both `amd64` and `arm64`) decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
 2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)**: Enabled with `--bios` or `--os ...,bios`.
 3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-3e` (default CAPE / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
    - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) with zero payload disk writes.
-   - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
+   - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory CAPE/LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
    - **OpenBSD, NetBSD, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64`, `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
 4. **Standard PKZIP overlay & `/zip` self-FS (`peSize`..EOF)**: All payloads, `--asset` files, and `.go-ape/manifest.json` live in a standard PKZIP archive inspectable with `unzip -l`, `archive/zip`, or `zipfs.Open()`.
 
@@ -225,9 +225,10 @@ go-ape build --targets linux/amd64,darwin/arm64 -o app.com ./cmd/app
 # Bundle assets into the PKZIP overlay and attach custom manifest metadata:
 go-ape build --asset data/model.bin=./model.bin --metadata version=1.0.0 -o app.com .
 
-# Choose compression: cape (default, lzma-class size at zstd-class speed), zstd, lzma (smallest), gzip, or none:
+# Choose compression: cape (default, lzma-class size at zstd-class speed), zstd, lzma, gzip, or none:
+go-ape build --fast -o app-dev.com .              # ~3x faster dev builds (--level fast)
+go-ape build --level best --reproducible -o app.com .
 go-ape build --compress zstd -o app-zstd.com .
-go-ape build --compress lzma -o app-tiny.com .
 go-ape build --fast-windows -o app-win0ms.com .
 
 # Build tiny APEs with TinyGo:
@@ -256,10 +257,13 @@ go-ape pack -o app.com \
 Inspect, verify, extract, or eliminate `/bin/sh` overhead on Linux via `binfmt_misc`:
 
 ```sh
-go-ape inspect [--json] app.com
+go-ape inspect [--tree|--json] app.com
 go-ape verify app.com
 go-ape extract app.com linux/arm64 -o app-linux-arm64
+go-ape bench -n 10 app.com
 
+go-ape update
+go-ape uninstall
 go-ape install-loader
 sudo go-ape install-binfmt
 sudo go-ape uninstall-binfmt
@@ -315,7 +319,7 @@ data, err := fs.ReadFile(zfs, "assets/config.json")
 - `./app.com --go-ape-info` — Prints format version, host OS/Arch, and embedded targets.
 - `GOAPE_PASSTHROUGH=1` (or build with `--no-control-flags`) — Forwards every argument verbatim without intercepting control flags.
 - `--no-loader` — Runs a native executable from the Unix cache. Use this mode for applications that restart themselves through the path returned by `os.Executable()`.
-- `--fast-windows` — Embeds the Windows PE uncompressed at offset 0 for 0.00ms native Windows startup instead of using the ~8.9 KiB self-extracting LZMA (or ~37 KiB Zstd) PE64 loader (larger file, zero Windows decompression overhead).
+- `--fast-windows` — Embeds the Windows PE uncompressed at offset 0 for 0.00ms native Windows startup instead of using the self-extracting PE64 loader (`~18 KiB` CAPE, `~9–14 KiB` LZMA, or `~36–37 KiB` Zstd).
 - `GOAPE_CACHE_DIR` — Overrides the Unix loader/cache directory (defaults to `$XDG_CACHE_HOME/go-ape` or `$HOME/.cache/go-ape`).
 
 </details>
@@ -323,7 +327,7 @@ data, err := fs.ReadFile(zfs, "assets/config.json")
 ## Packages
 
 - [`github.com/JairusSW/go-ape`](.) (`package goape`) — High-level functional-options API (`Build`, `Pack`, `PackFile`, `Inspect`, `Verify`, `Extract`, `OpenZip`, `InstallLoader`, `InstallBinfmt`).
-- [`github.com/JairusSW/go-ape/ape`](ape) — Low-level APE polyglot packer, pure-Go optimal-DP LZMA1 + EXDiff + BCJ encoder, PE32+ relocator, BIOS MBR builder, and verifier.
+- [`github.com/JairusSW/go-ape/ape`](ape) — Low-level APE polyglot packer, pure-Go CAPE / optimal-DP LZMA1 / Zstd + EXDiff + BCJ encoders, PE32+ relocator, BIOS MBR builder, and verifier.
 - [`github.com/JairusSW/go-ape/builder`](builder) — Parallel multi-target Go/TinyGo compiler with per-target hooks (`TargetFlags`, `TargetEnv`, `TargetDir`, `TargetPackages`).
 - [`github.com/JairusSW/go-ape/zipfs`](zipfs) — Zero-dependency `io/fs.FS` reader for the running APE's PKZIP overlay (safe across `os.Chdir`).
 
