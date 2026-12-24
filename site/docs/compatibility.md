@@ -20,7 +20,7 @@
 
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
-| `./app.com` launches under **Wine** (or Windows via WSLInterop) on Linux | Linux `binfmt_misc` has an active `MZ` handler (e.g. `wine` / `DOSWin` / `WSLInterop`) that intercepts polyglot `.com` files before `/bin/sh` | Run with `sh ./app.com`, register native execution once with `sudo go-ape install-binfmt` (persists across reboots via `/etc/binfmt.d/zz-go-ape.conf`), or opt in to `--wine-escape` at build time (override with `GOAPE_NO_WINE_ESCAPE=1`) |
+| `./app.com` launches under **Wine** (or Windows via WSLInterop) on Linux | Linux `binfmt_misc` has an active `MZ` handler (e.g. `wine` / `DOSWin` / `WSLInterop`) that intercepts polyglot `.com` files before `/bin/sh` | By default (unless `--fast-windows` or `--no-wine-escape` is set), the Windows loader detects Wine and hands off to host `/bin/sh` automatically. For zero Wine startup overhead (or WSLInterop / `--fast-windows`), run with `sh ./app.com` or register native execution once with `sudo go-ape install-binfmt` (persists across reboots via `/etc/binfmt.d/zz-go-ape.conf`) |
 | `Permission denied` when running `./app.com` | Missing execute bit, or `$GOAPE_CACHE_DIR` / `/tmp` mounted `noexec` | Run `chmod +x app.com`, or set `GOAPE_CACHE_DIR` to an executable directory |
 | `unsupported <OS> <arch>` (exit 126) | Host target was not included in the build | Check `go-ape inspect app.com` and rebuild with `--targets` / `--os` / `--arch` |
 | `no cache` (exit 126) | Neither `$HOME/.cache` nor `/tmp` is writable | Set `GOAPE_CACHE_DIR=/writable/exec/dir` |

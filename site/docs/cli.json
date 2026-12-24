@@ -20,7 +20,7 @@
         {"flag": "--metadata", "arg": "<k=v>", "default": "", "description": "Attach metadata key=value to .go-ape/manifest.json (repeatable)"},
         {"flag": "--tinygo", "arg": "", "default": "false", "description": "Use TinyGo instead of standard Go"},
         {"flag": "--fast-windows", "arg": "", "default": "false", "description": "Embed Windows PE uncompressed at offset 0 for 0ms startup (larger file)"},
-        {"flag": "--wine-escape", "arg": "", "default": "false", "description": "Detect Wine in Windows PE64 loader and hand off to host /bin/sh on Linux (override with GOAPE_NO_WINE_ESCAPE=1)"},
+        {"flag": "--no-wine-escape", "arg": "", "default": "false", "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader (enabled by default when Unix targets are bundled; also overridable via GOAPE_NO_WINE_ESCAPE=1)"},
         {"flag": "--auto-assimilate", "arg": "", "default": "false", "description": "Atomically replace APE with native executable on first writable Unix run"},
         {"flag": "--no-loader", "arg": "", "default": "false", "description": "Do not embed native fast-loaders; use portable POSIX sh extraction into cache"},
         {"flag": "--no-control-flags", "arg": "", "default": "false", "description": "Disable --assimilate and --go-ape-info runtime flags"},
@@ -45,7 +45,7 @@
         {"flag": "--asset", "arg": "<[zip=]file>", "default": "", "description": "Bundle extra file into PKZIP overlay (repeatable)"},
         {"flag": "--metadata", "arg": "<k=v>", "default": "", "description": "Attach metadata key=value (repeatable)"},
         {"flag": "--fast-windows", "arg": "", "default": "false", "description": "Embed Windows PE uncompressed at offset 0"},
-        {"flag": "--wine-escape", "arg": "", "default": "false", "description": "Detect Wine in Windows PE64 loader and hand off to host /bin/sh on Linux"},
+        {"flag": "--no-wine-escape", "arg": "", "default": "false", "description": "Disable automatic Wine-to-/bin/sh handoff in the Windows PE64 loader"},
         {"flag": "--auto-assimilate", "arg": "", "default": "false", "description": "Replace with native binary on first writable Unix run"},
         {"flag": "--no-loader", "arg": "", "default": "false", "description": "Use portable POSIX shell extraction"},
         {"flag": "--no-control-flags", "arg": "", "default": "false", "description": "Disable --assimilate and --go-ape-info"},
@@ -146,6 +146,6 @@
     {"name": "GOAPE_NO_ASSIMILATE", "description": "Set to 1 to disable --auto-assimilate for this run"},
     {"name": "GOAPE_CACHE_DIR", "description": "Override the Unix loader/cache directory (default: $XDG_CACHE_HOME/go-ape or ~/.cache/go-ape)"},
     {"name": "GOAPE_NO_SIMD", "description": "Disable SIMD paths in native loaders (bare-spec scalar fallback)"},
-    {"name": "GOAPE_NO_WINE_ESCAPE", "description": "Set to 1 to force running the Windows PE under Wine even when built with --wine-escape"}
+    {"name": "GOAPE_NO_WINE_ESCAPE", "description": "Set to 1 to force running the Windows PE under Wine instead of handing off to host /bin/sh"}
   ]
 }

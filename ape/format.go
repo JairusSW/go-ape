@@ -156,11 +156,12 @@ type Options struct {
 	// FastWindows embeds the Windows PE uncompressed at offset 0 for 0.00ms native Windows startup
 	// instead of using the ~97 KiB self-extracting Zstd PE64 loader (larger file, zero Windows decompress overhead).
 	FastWindows bool
-	// WineEscape embeds an opt-in marker (#w:1) so the Windows PE64 loader detects
-	// Wine (ntdll!wine_get_version) and hands execution back to host /bin/sh when
-	// Linux Wine binfmt_misc intercepts ./app.com (off by default; override at
-	// runtime with GOAPE_NO_WINE_ESCAPE=1).
-	WineEscape bool
+	// NoWineEscape disables the default Wine detection (#w:1) in the Windows PE64
+	// loader. By default, when a Unix target is also bundled, the Windows loader
+	// detects Wine (ntdll!wine_get_version) and hands execution back to host /bin/sh
+	// so ./app.com runs natively on Linux even when Wine binfmt_misc is active
+	// (can also be overridden at runtime with GOAPE_NO_WINE_ESCAPE=1).
+	NoWineEscape bool
 	// BIOS embeds a bootable 16-bit x86 Master Boot Record (sector 0, 0x55AA)
 	// in the polyglot header alongside Windows PE and POSIX shell headers.
 	BIOS bool
@@ -447,7 +448,7 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 		biosMessage:    opts.BIOSMessage,
 		controlFlags:   controlFlags,
 		autoAssimilate: opts.AutoAssimilate,
-		wineEscape:     opts.WineEscape,
+		wineEscape:     winPayload != nil && hasUnixPrepared && !opts.NoWineEscape,
 		preserveAssets: len(opts.ExtraAssets) > 0 && hasUnixPrepared && (controlFlags || opts.AutoAssimilate),
 		loaderVersion:  loaderVersionForComp(comp),
 		entries:        makeStubEntries(prepared),

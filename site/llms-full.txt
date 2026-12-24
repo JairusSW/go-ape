@@ -326,7 +326,7 @@ Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json`
 - `--metadata <k=v>`: Attach key=value metadata to `.go-ape/manifest.json` (repeatable)
 - `--tinygo`: Compile with TinyGo instead of Go (`build` only)
 - `--fast-windows`: Embed Windows PE uncompressed at offset 0 for 0ms startup
-- `--wine-escape`: Detect Wine (`ntdll!wine_get_version`) in the Windows loader and hand off to host `/bin/sh` so `./app.com` runs natively on Linux even with Wine `binfmt_misc` active (off by default)
+- `--no-wine-escape`: Disable automatic Wine detection + `/bin/sh` handoff in the Windows loader (enabled by default when Unix targets are bundled)
 - `--auto-assimilate`: Atomically replace APE with host native executable on first writable Unix run
 - `--no-loader`: Disable native fast-loaders; use portable POSIX shell cache extraction
 - `--no-control-flags`: Disable `--assimilate` and `--go-ape-info` in the produced binary
@@ -342,7 +342,7 @@ Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json`
 - `GOAPE_NO_ASSIMILATE=1`: Disable `--auto-assimilate` for this run.
 - `GOAPE_CACHE_DIR`: Override Unix loader/cache directory (default: `$XDG_CACHE_HOME/go-ape` or `~/.cache/go-ape`).
 - `GOAPE_NO_SIMD=1`: Force scalar bare-spec decode path in native loaders.
-- `GOAPE_NO_WINE_ESCAPE=1`: Force running the Windows PE under Wine even when built with `--wine-escape`.
+- `GOAPE_NO_WINE_ESCAPE=1`: Force running the Windows PE under Wine instead of handing off to host `/bin/sh`.
 
 ## `go-ape inspect --json` Output Schema
 
@@ -407,14 +407,14 @@ go get github.com/JairusSW/go-ape
 - `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)`
 - `WithMetadata(key, value string)`
 - `WithTinyGo()` / `WithGoFlags(flags ...string)` / `WithEnv(env ...string)`
-- `WithFastWindows()` / `WithWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
+- `WithFastWindows()` / `WithNoWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
 - `WithBIOS()` / `WithBIOSMessage(msg string)` / `WithBIOSCode(code []byte)`
 - `WithConcurrency(n int)` / `WithVerbose(w io.Writer)`
 
 ### `PackOption` Constructors
 
 - `PackCompression(comp Compression)` / `PackAsset(zipPath string, data []byte)` / `PackMetadata(key, value string)`
-- `PackFastWindows()` / `PackWineEscape()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
+- `PackFastWindows()` / `PackNoWineEscape()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
 - `PackBIOS()` / `PackBIOSMessage(msg string)` / `PackBIOSCode(code []byte)`
 
 ## Example
@@ -474,7 +474,7 @@ func main() {
 
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
-| `./app.com` launches under **Wine** (or Windows via WSLInterop) on Linux | Linux `binfmt_misc` has an active `MZ` handler (e.g. `wine` / `DOSWin` / `WSLInterop`) that intercepts polyglot `.com` files before `/bin/sh` | Run with `sh ./app.com`, register native execution once with `sudo go-ape install-binfmt` (persists across reboots via `/etc/binfmt.d/zz-go-ape.conf`), or opt in to `--wine-escape` at build time (override with `GOAPE_NO_WINE_ESCAPE=1`) |
+| `./app.com` launches under **Wine** (or Windows via WSLInterop) on Linux | Linux `binfmt_misc` has an active `MZ` handler (e.g. `wine` / `DOSWin` / `WSLInterop`) that intercepts polyglot `.com` files before `/bin/sh` | By default (unless `--fast-windows` or `--no-wine-escape` is set), the Windows loader detects Wine and hands off to host `/bin/sh` automatically. For zero Wine startup overhead (or WSLInterop / `--fast-windows`), run with `sh ./app.com` or register native execution once with `sudo go-ape install-binfmt` (persists across reboots via `/etc/binfmt.d/zz-go-ape.conf`) |
 | `Permission denied` when running `./app.com` | Missing execute bit, or `$GOAPE_CACHE_DIR` / `/tmp` mounted `noexec` | Run `chmod +x app.com`, or set `GOAPE_CACHE_DIR` to an executable directory |
 | `unsupported <OS> <arch>` (exit 126) | Host target was not included in the build | Check `go-ape inspect app.com` and rebuild with `--targets` / `--os` / `--arch` |
 | `no cache` (exit 126) | Neither `$HOME/.cache` nor `/tmp` is writable | Set `GOAPE_CACHE_DIR=/writable/exec/dir` |

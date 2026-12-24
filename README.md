@@ -324,7 +324,7 @@ data, err := fs.ReadFile(zfs, "assets/config.json")
 - `GOAPE_PASSTHROUGH=1` (or build with `--no-control-flags`) — Forwards every argument verbatim without intercepting control flags.
 - `--no-loader` — Runs a native executable from the Unix cache. Use this mode for applications that restart themselves through the path returned by `os.Executable()`.
 - `--fast-windows` — Embeds the Windows PE uncompressed at offset 0 for 0.00ms native Windows startup instead of using the self-extracting PE64 loader (`~18 KiB` CAPE, `~9–14 KiB` LZMA, or `~36–37 KiB` Zstd).
-- `--wine-escape` — Opt-in flag (off by default) that makes the Windows PE64 loader detect Wine and hand execution back to host `/bin/sh` so `./app.com` runs natively on Linux even when Wine's `binfmt_misc` rule is active (override at runtime with `GOAPE_NO_WINE_ESCAPE=1`).
+- `--no-wine-escape` — Disables automatic Wine detection + `/bin/sh` handoff in the Windows PE64 loader (enabled by default when Unix targets are bundled so `./app.com` runs natively on Linux even with Wine `binfmt_misc`; also overridable at runtime with `GOAPE_NO_WINE_ESCAPE=1`).
 - `GOAPE_CACHE_DIR` — Overrides the Unix loader/cache directory (defaults to `$XDG_CACHE_HOME/go-ape` or `$HOME/.cache/go-ape`).
 
 </details>

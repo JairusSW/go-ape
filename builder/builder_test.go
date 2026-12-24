@@ -161,7 +161,7 @@ func main() {
 	// 5. Test Windows PE execution directly under Wine if available!
 	if _, err := exec.LookPath("wine"); err == nil {
 		cmd := exec.Command("wine", outPath, "from-wine")
-		cmd.Env = append(os.Environ(), "WINEDEBUG=-all", "MVK_CONFIG_LOG_LEVEL=0")
+		cmd.Env = append(os.Environ(), "GOAPE_NO_WINE_ESCAPE=1", "WINEDEBUG=-all", "MVK_CONFIG_LOG_LEVEL=0")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr

@@ -280,12 +280,13 @@ func WithAutoAssimilate() BuildOption {
 	}
 }
 
-// WithWineEscape makes the Windows PE64 loader detect Wine (via ntdll!wine_get_version)
-// and hand execution back to host /bin/sh so Linux systems with Wine binfmt_misc still
-// run the native Linux binary on ./app.com (override at runtime with GOAPE_NO_WINE_ESCAPE=1).
-func WithWineEscape() BuildOption {
+// WithNoWineEscape disables automatic Wine detection in the Windows PE64 loader.
+// By default, when Unix targets are bundled alongside Windows, the Windows loader
+// detects Wine (via ntdll!wine_get_version) and hands execution back to host /bin/sh
+// so ./app.com runs natively on Linux even with Wine binfmt_misc active.
+func WithNoWineEscape() BuildOption {
 	return func(c *buildConfig) error {
-		c.opts.PackOptions.WineEscape = true
+		c.opts.PackOptions.NoWineEscape = true
 		return nil
 	}
 }
@@ -474,10 +475,10 @@ func PackAutoAssimilate() PackOption {
 	}
 }
 
-// PackWineEscape enables Wine detection + /bin/sh handoff in the Windows PE64 loader.
-func PackWineEscape() PackOption {
+// PackNoWineEscape disables Wine detection + /bin/sh handoff in the Windows PE64 loader.
+func PackNoWineEscape() PackOption {
 	return func(o *ape.Options) error {
-		o.WineEscape = true
+		o.NoWineEscape = true
 		return nil
 	}
 }
