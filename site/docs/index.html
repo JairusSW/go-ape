@@ -74,6 +74,7 @@ p{margin:0 0 18px}article ul,article ol{padding-left:1.3em;margin:0 0 18px}li{ma
 .code header>span:first-child{flex:1}
 .code pre{margin:0;padding:8px 20px 20px;font:15px/1.7 var(--mono);overflow-x:auto;tab-size:4}
 .code button{font-size:16px;background:none;border:0;border-radius:8px;color:#9198a1;min-height:36px;padding:0 12px;cursor:pointer}
+.code button[data-copy]{margin-left:auto}
 .code button:hover{color:#fff}.code button[aria-selected=true]{background:#2a323d;color:#fff}
 .code .c{color:#9198a1}.code .f{color:var(--sky)}.code .b{color:var(--banana)}.code .k{color:#f0857a}.code .s{color:#a5d6ff}
 
@@ -507,12 +508,12 @@ const INST={
   'go run':'go run github.com/JairusSW/go-ape/cmd/go-ape@latest install',
   'go install':'go install github.com/JairusSW/go-ape/cmd/go-ape@latest'
 };
-const inst=k=>{const c=$('#inst');c.dataset.text=INST[k];c.querySelector('header').innerHTML='<span></span>'+Object.keys(INST).map(x=>`<button aria-selected="${x==k}" role="tab" data-inst="${x}">${x}</button>`).join('')+'<button data-copy>copy</button>';c.querySelector('pre').innerHTML=paint(INST[k],'sh')};
+const inst=k=>{const c=$('#inst');c.dataset.text=INST[k];c.querySelector('header').innerHTML=Object.keys(INST).map(x=>`<button aria-selected="${x==k}" role="tab" data-inst="${x}">${x}</button>`).join('')+'<button data-copy>copy</button>';c.querySelector('pre').innerHTML=paint(INST[k],'sh')};
 $('#inst').onclick=e=>{const k=e.target.dataset.inst;if(k){inst(k);$(`[data-inst="${k}"]`).focus()}};inst('macOS / Linux');
 
 /* run tabs */
 const RUN={macOS:['./hello.com','darwin/arm64'],Linux:['./hello.com','linux/amd64'],Windows:['.\\hello.com','windows/amd64']};
-const run=k=>{const c=$('#run');c.dataset.text=RUN[k][0];$('header',c);c.querySelector('header').innerHTML='<span></span>'+Object.keys(RUN).map(x=>`<button aria-selected="${x==k}" role="tab" data-run="${x}">${x}</button>`).join('');c.querySelector('pre').innerHTML=esc(RUN[k][0])+`\n<span class="c">hello from go-ape on ${RUN[k][1]}!</span>`};
+const run=k=>{const c=$('#run');c.dataset.text=RUN[k][0];$('header',c);c.querySelector('header').innerHTML=Object.keys(RUN).map(x=>`<button aria-selected="${x==k}" role="tab" data-run="${x}">${x}</button>`).join('')+'<button data-copy>copy</button>';c.querySelector('pre').innerHTML=esc(RUN[k][0])+`\n<span class="c">hello from go-ape on ${RUN[k][1]}!</span>`};
 $('#run').onclick=e=>{const k=e.target.dataset.run;if(k){run(k);$(`[data-run=${k}]`).focus()}};run('macOS');
 
 /* home */
