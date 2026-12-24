@@ -465,6 +465,17 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 			peSrc = ldrPE
 		}
 		relocated, off, rawBase, err := relocatePE(peSrc, stubPass1)
+		if err != nil && strings.Contains(err.Error(), "over budget") {
+			// Stub exceeded Windows PE SizeOfHeaders <= 0x1000 budget (e.g. >12 targets alongside Windows).
+			// Switch to two-stage overflow stub: keep #z: table + fast-loader exec inline (<1.5 KiB),
+			// and store the deferred POSIX shell body in .go-ape/stub.sh inside the PKZIP overlay.
+			stubSpec.overflowMode = true
+			stubPass1, err = renderStub(stubSpec)
+			if err != nil {
+				return nil, nil, fmt.Errorf("ape: render overflow header stub: %w", err)
+			}
+			relocated, off, rawBase, err = relocatePE(peSrc, stubPass1)
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("ape: relocate windows/%s PE: %w", winPayload.Arch, err)
 		}

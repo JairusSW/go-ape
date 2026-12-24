@@ -258,6 +258,56 @@ func appendZipOverlay(buf *bytes.Buffer, baseOffset int64, prepared []preparedUn
 		return err
 	}
 
+	if stub.overflowMode {
+		// All payload, loader, and asset offsets are now finalized; store the deferred
+		// POSIX shell body in .go-ape/stub.sh (512-byte aligned) for the inline trampoline.
+		stub.entries = makeStubEntries(prepared)
+		body, err := renderStubOverflowBody(*stub)
+		if err != nil {
+			_ = zw.Close()
+			return fmt.Errorf("render overflow stub body: %w", err)
+		}
+		if err := zw.Flush(); err != nil {
+			_ = zw.Close()
+			return err
+		}
+		const name = ".go-ape/stub.sh"
+		localHeaderStart := buf.Len()
+		extraField := makeAlignExtra(int64(localHeaderStart), len(name), zipLoaderAlign)
+		fh := &zip.FileHeader{
+			Name:               name,
+			Method:             zip.Store,
+			Modified:           fixedTime,
+			Extra:              extraField,
+			CRC32:              crc32.ChecksumIEEE(body),
+			CompressedSize64:   uint64(len(body)),
+			UncompressedSize64: uint64(len(body)),
+		}
+		fh.SetMode(0o644)
+		w, err := zw.CreateRaw(fh)
+		if err != nil {
+			_ = zw.Close()
+			return fmt.Errorf("create overflow stub entry: %w", err)
+		}
+		if _, err := w.Write(body); err != nil {
+			_ = zw.Close()
+			return fmt.Errorf("write overflow stub entry: %w", err)
+		}
+		if err := zw.Flush(); err != nil {
+			_ = zw.Close()
+			return err
+		}
+		raw := buf.Bytes()
+		if localHeaderStart+30 > len(raw) || binary.LittleEndian.Uint32(raw[localHeaderStart:localHeaderStart+4]) != zipLocalFileHeaderSig {
+			_ = zw.Close()
+			return fmt.Errorf("invalid local file header for %q", name)
+		}
+		nameLen := int(binary.LittleEndian.Uint16(raw[localHeaderStart+26 : localHeaderStart+28]))
+		extraLen := int(binary.LittleEndian.Uint16(raw[localHeaderStart+28 : localHeaderStart+30]))
+		stub.overflowOffset = int64(localHeaderStart + 30 + nameLen + extraLen)
+		stub.overflowBlocks = int64(len(body) / zipLoaderAlign)
+	}
+
 	// Write manifest JSON last so it contains all finalized offsets.
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

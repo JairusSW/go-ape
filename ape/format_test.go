@@ -652,21 +652,45 @@ func TestExtendedArchesAndPEHeaderBudgetError(t *testing.T) {
 		{OS: "linux", Arch: "arm64", Data: []byte("a")},
 		{OS: "linux", Arch: "riscv64", Data: []byte("a")},
 		{OS: "linux", Arch: "386", Data: []byte("a")},
+		{OS: "linux", Arch: "arm", Data: []byte("a")},
+		{OS: "linux", Arch: "ppc64le", Data: []byte("a")},
+		{OS: "linux", Arch: "ppc64", Data: []byte("a")},
+		{OS: "linux", Arch: "s390x", Data: []byte("a")},
+		{OS: "linux", Arch: "loong64", Data: []byte("a")},
 		{OS: "freebsd", Arch: "amd64", Data: []byte("a")},
 		{OS: "freebsd", Arch: "arm64", Data: []byte("a")},
 		{OS: "freebsd", Arch: "riscv64", Data: []byte("a")},
 		{OS: "freebsd", Arch: "386", Data: []byte("a")},
+		{OS: "freebsd", Arch: "arm", Data: []byte("a")},
 		{OS: "openbsd", Arch: "amd64", Data: []byte("a")},
 		{OS: "openbsd", Arch: "arm64", Data: []byte("a")},
 		{OS: "openbsd", Arch: "riscv64", Data: []byte("a")},
 		{OS: "openbsd", Arch: "386", Data: []byte("a")},
+		{OS: "openbsd", Arch: "arm", Data: []byte("a")},
 		{OS: "netbsd", Arch: "amd64", Data: []byte("a")},
 		{OS: "netbsd", Arch: "arm64", Data: []byte("a")},
 		{OS: "netbsd", Arch: "386", Data: []byte("a")},
+		{OS: "netbsd", Arch: "arm", Data: []byte("a")},
 	}, payloads...)
-	_, _, err = Pack(huge, Options{BIOS: true})
-	if err == nil || !strings.Contains(err.Error(), "over budget") {
-		t.Fatalf("expected actionable PE header budget error, got: %v", err)
+	// All 26+ targets + Windows + BIOS must succeed automatically via the two-stage overflow stub!
+	allOut := filepath.Join(t.TempDir(), "all27.com")
+	manifest, err := PackToFile(allOut, huge, Options{BIOS: true, Compression: CompressionGzip})
+	if err != nil {
+		t.Fatalf("PackToFile all targets + Windows + BIOS failed: %v", err)
+	}
+	if !manifest.HasWindowsPE || !manifest.HasBIOS {
+		t.Fatalf("expected HasWindowsPE && HasBIOS, got %+v", manifest)
+	}
+	if _, err := Verify(allOut); err != nil {
+		t.Fatalf("Verify all27.com: %v", err)
+	}
+	// Verify --go-ape-info works through the two-stage overflow trampoline in /bin/sh!
+	if runtime.GOOS != "windows" {
+		cmd := exec.Command("/bin/sh", allOut, "--go-ape-info")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "linux/loong64") || !strings.Contains(string(out), "netbsd/arm") {
+			t.Fatalf("all27.com --go-ape-info failed: err=%v out=%q", err, out)
+		}
 	}
 }
 

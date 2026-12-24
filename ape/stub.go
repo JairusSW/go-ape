@@ -49,6 +49,9 @@ type stubConfig struct {
 	loaderVersion  string
 	assetOffset    int64
 	assetLength    int64
+	overflowMode   bool
+	overflowOffset int64
+	overflowBlocks int64
 	entries        []stubEntry
 }
 
@@ -343,6 +346,57 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 			fmt.Fprintf(&b, "[ \"$c\" ]&&[ -x \"$L\" ]%s&&exec \"$L\" --go-ape-run \"$s\" \"$0\" \"$c\" \"$@\"\n", guard)
 		}
 	}
+
+	if cfg.overflowMode {
+		skipStr, err := formatFixedDecimalW(cfg.overflowOffset/zipLoaderAlign, decimalFieldWidth)
+		if err != nil {
+			return nil, err
+		}
+		cntStr, err := formatFixedDecimalW(cfg.overflowBlocks, loaderLenWidth)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(&b, "eval \"$(dd if=\"$s\" bs=%d skip=$((%s)) count=$((%s)) 2>/dev/null)\"\nexit 126\n", zipLoaderAlign, skipStr, cntStr)
+		return b.Bytes(), nil
+	}
+
+	body, err := renderStubBody(cfg, unixOnly, ldrVer)
+	if err != nil {
+		return nil, err
+	}
+	b.Write(body)
+	return b.Bytes(), nil
+}
+
+// renderStubOverflowBody renders the deferred POSIX shell body stored in .go-ape/stub.sh
+// when the full stub exceeds the Windows PE SizeOfHeaders <= 0x1000 budget, padded to an
+// exact multiple of zipLoaderAlign (512 bytes) for single-call POSIX dd loading.
+func renderStubOverflowBody(cfg stubConfig) ([]byte, error) {
+	unixOnly := !cfg.hasWindowsPE && !cfg.enableBIOS
+	ldrVer := cfg.loaderVersion
+	if ldrVer == "" {
+		ldrVer = LoaderVersion
+	}
+	body, err := renderStubBody(cfg, unixOnly, ldrVer)
+	if err != nil {
+		return nil, err
+	}
+	rem := len(body) % zipLoaderAlign
+	if rem != 0 {
+		pad := zipLoaderAlign - rem
+		padded := make([]byte, len(body)+pad)
+		copy(padded, body)
+		for i := len(body); i < len(padded)-1; i++ {
+			padded[i] = ' '
+		}
+		padded[len(padded)-1] = '\n'
+		body = padded
+	}
+	return body, nil
+}
+
+func renderStubBody(cfg stubConfig, unixOnly bool, ldrVer string) ([]byte, error) {
+	var b bytes.Buffer
 
 	hasDarwinAMD64 := false
 	hasDarwinARM64 := false
