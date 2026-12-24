@@ -35,6 +35,7 @@ Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json`
 - `--metadata <k=v>`: Attach key=value metadata to `.go-ape/manifest.json` (repeatable)
 - `--tinygo`: Compile with TinyGo instead of Go (`build` only)
 - `--fast-windows`: Embed Windows PE uncompressed at offset 0 for 0ms startup
+- `--wine-escape`: Detect Wine (`ntdll!wine_get_version`) in the Windows loader and hand off to host `/bin/sh` so `./app.com` runs natively on Linux even with Wine `binfmt_misc` active (off by default)
 - `--auto-assimilate`: Atomically replace APE with host native executable on first writable Unix run
 - `--no-loader`: Disable native fast-loaders; use portable POSIX shell cache extraction
 - `--no-control-flags`: Disable `--assimilate` and `--go-ape-info` in the produced binary
@@ -50,6 +51,7 @@ Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json`
 - `GOAPE_NO_ASSIMILATE=1`: Disable `--auto-assimilate` for this run.
 - `GOAPE_CACHE_DIR`: Override Unix loader/cache directory (default: `$XDG_CACHE_HOME/go-ape` or `~/.cache/go-ape`).
 - `GOAPE_NO_SIMD=1`: Force scalar bare-spec decode path in native loaders.
+- `GOAPE_NO_WINE_ESCAPE=1`: Force running the Windows PE under Wine even when built with `--wine-escape`.
 
 ## `go-ape inspect --json` Output Schema
 

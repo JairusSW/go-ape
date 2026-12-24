@@ -127,6 +127,14 @@ static inline int goape_auto_assimilate(const char *hdr, size_t n) {
     return 0;
 }
 
+static inline int goape_wine_escape(const char *hdr, size_t n) {
+    const char marker[] = "\n#w:1\n";
+    for (size_t i = 0; i + sizeof(marker) - 1 <= n; i++) {
+        if (goape_memeq(hdr + i, marker, sizeof(marker) - 1)) return 1;
+    }
+    return 0;
+}
+
 /*
  * Parse a #z:<os>/<arch> metadata line for exact prefix key (e.g. "#z:linux/amd64 ").
  * Returns 0 on success, -1 if not found or malformed.

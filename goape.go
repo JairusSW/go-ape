@@ -280,6 +280,16 @@ func WithAutoAssimilate() BuildOption {
 	}
 }
 
+// WithWineEscape makes the Windows PE64 loader detect Wine (via ntdll!wine_get_version)
+// and hand execution back to host /bin/sh so Linux systems with Wine binfmt_misc still
+// run the native Linux binary on ./app.com (override at runtime with GOAPE_NO_WINE_ESCAPE=1).
+func WithWineEscape() BuildOption {
+	return func(c *buildConfig) error {
+		c.opts.PackOptions.WineEscape = true
+		return nil
+	}
+}
+
 // WithKeepSymbols disables automatic debug/symbol stripping (-s -w / -no-debug).
 func WithKeepSymbols() BuildOption {
 	return func(c *buildConfig) error {
@@ -460,6 +470,14 @@ func PackNoControlFlags() PackOption {
 func PackAutoAssimilate() PackOption {
 	return func(o *ape.Options) error {
 		o.AutoAssimilate = true
+		return nil
+	}
+}
+
+// PackWineEscape enables Wine detection + /bin/sh handoff in the Windows PE64 loader.
+func PackWineEscape() PackOption {
+	return func(o *ape.Options) error {
+		o.WineEscape = true
 		return nil
 	}
 }
