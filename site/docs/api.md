@@ -31,14 +31,14 @@ go get github.com/JairusSW/go-ape
 - `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)`
 - `WithMetadata(key, value string)`
 - `WithTinyGo()` / `WithGoFlags(flags ...string)` / `WithEnv(env ...string)`
-- `WithFastWindows()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
+- `WithFastWindows()` / `WithWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
 - `WithBIOS()` / `WithBIOSMessage(msg string)` / `WithBIOSCode(code []byte)`
 - `WithConcurrency(n int)` / `WithVerbose(w io.Writer)`
 
 ### `PackOption` Constructors
 
 - `PackCompression(comp Compression)` / `PackAsset(zipPath string, data []byte)` / `PackMetadata(key, value string)`
-- `PackFastWindows()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
+- `PackFastWindows()` / `PackWineEscape()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
 - `PackBIOS()` / `PackBIOSMessage(msg string)` / `PackBIOSCode(code []byte)`
 
 ## Example
