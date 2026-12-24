@@ -81,7 +81,7 @@ resolve_tag() {
 	case "$version" in
 		latest)
 			download "$api_base/latest" "$tmp/release.json" || return 1
-			tag=$(sed -n 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/release.json" | head -1)
+			tag=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/release.json" | head -1)
 			[ -n "$tag" ] || return 1
 			printf '%s' "$tag"
 			;;

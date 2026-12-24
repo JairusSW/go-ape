@@ -230,8 +230,13 @@ go-ape build -o hello.com .</div>
   <div data-code="sh">go-ape build --asset assets/config.json=./config.json -o app.com .</div>
   <div class="tip"><svg viewBox="0 0 32 28"><use href="#face" y="-3"/></svg><div><p>Skip the left side and only the file name is kept. <code>--asset assets/config.json</code> goes in as plain <code>config.json</code>.</p></div></div>
   <h2>Read them in Go</h2>
-  <p><code>zipfs</code> opens the running program as a normal <code>fs.FS</code>.</p>
-  <div data-code="go">import "github.com/JairusSW/go-ape/zipfs"
+  <p>Add the module, then use <code>zipfs</code> to open the running program as a normal <code>fs.FS</code>.</p>
+  <div data-code="sh">go get github.com/JairusSW/go-ape</div>
+  <div data-code="go">import (
+	"io/fs"
+
+	"github.com/JairusSW/go-ape/zipfs"
+)
 
 zfs, err := zipfs.Open()
 if err != nil {
