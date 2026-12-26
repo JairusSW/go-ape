@@ -144,9 +144,6 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	concurrency := opts.Concurrency
 	if concurrency <= 0 {
 		concurrency = runtime.NumCPU()
-		if concurrency > len(targets) {
-			concurrency = len(targets)
-		}
 		if concurrency < 1 {
 			concurrency = 1
 		}
@@ -155,7 +152,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	buildCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	payloads := make([]ape.Payload, len(targets))
+	binPaths := make([]string, len(targets))
 	errs := make([]error, len(targets))
 	sem := make(chan struct{}, concurrency)
 	dryRun := !opts.TinyGo && enabledFlag(opts.GoFlags, "-n")
@@ -196,22 +193,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 			if opts.TinyGo && !opts.KeepSymbols {
 				stripTinyGoBinary(buildCtx, binPath, t)
 			}
-			data, err := os.ReadFile(binPath)
-			if err != nil {
-				errs[idx] = fmt.Errorf("read %s binary: %w", t, err)
-				cancel()
-				return
-			}
-			if err := ape.ValidateExecutable(t, data); err != nil {
-				errs[idx] = fmt.Errorf("build %s: %w", t, err)
-				cancel()
-				return
-			}
-			payloads[idx] = ape.Payload{
-				OS:   t.OS,
-				Arch: t.Arch,
-				Data: data,
-			}
+			binPaths[idx] = binPath
 		}(i, target)
 	}
 	wg.Wait()
@@ -231,6 +213,24 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 
 	if dryRun {
 		return &Result{Output: output}, nil
+	}
+
+	// Read compiled binaries after all `go build` subprocesses have exited so their
+	// linker peak RSS never overlaps with payload buffers in go-ape.
+	payloads := make([]ape.Payload, len(targets))
+	for i, t := range targets {
+		data, err := os.ReadFile(binPaths[i])
+		if err != nil {
+			return nil, fmt.Errorf("read %s binary: %w", t, err)
+		}
+		if err := ape.ValidateExecutable(t, data); err != nil {
+			return nil, fmt.Errorf("build %s: %w", t, err)
+		}
+		payloads[i] = ape.Payload{
+			OS:   t.OS,
+			Arch: t.Arch,
+			Data: data,
+		}
 	}
 	manifest, err := ape.PackToFile(output, payloads, opts.PackOptions)
 	if err != nil {

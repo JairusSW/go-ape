@@ -2,39 +2,39 @@
   "size": {
     "targets": ["windows/amd64", "windows/arm64", "darwin/arm64", "darwin/amd64", "linux/amd64", "linux/arm64"],
     "programs": [
-      {"name": "HTTP server", "native_bytes": [6905344, 6246400, 6336674, 6857232, 6701216, 6160544], "ape_bytes": 5738795},
-      {"name": "Small CLI", "native_bytes": [1660928, 1570304, 1571202, 1628560, 1519776, 1573024], "ape_bytes": 1908546}
+      {"name": "HTTP server", "native_bytes": [4962304, 4529152, 4620850, 4941728, 4800672, 4522144], "ape_bytes": 4765683},
+      {"name": "Small CLI", "native_bytes": [1651712, 1561088, 1571202, 1620352, 1507488, 1573024], "ape_bytes": 2092232}
     ]
   },
   "startup": {
     "programs": [
-      {"name": "0–5 MiB", "max_ms": 19.0, "max_mib": 16.0, "points": [
-        {"name": "native", "ms": 3.13, "bytes": 2397333, "dx": 0, "dy": -30, "anchor": "middle"},
-        {"name": "zstd", "ms": 7.24, "bytes": 3364995, "dx": -16, "dy": 22, "anchor": "end"},
-        {"name": "cape", "ms": 8.75, "bytes": 2535541, "dx": -14, "dy": -30, "anchor": "middle"},
-        {"name": "lzma", "ms": 16.47, "bytes": 2590423, "dx": 12, "dy": 28, "anchor": "middle"},
-        {"name": "gzip", "ms": 6.15, "bytes": 7782047, "dx": -16, "dy": -2, "anchor": "end"},
-        {"name": "uncompressed", "ms": 6.67, "bytes": 14900899, "dx": -16, "dy": -4, "anchor": "end"}
+      {"name": "0–10 MiB", "max_ms": 86.0, "max_mib": 40.0, "points": [
+        {"name": "native", "ms": 3.96, "bytes": 5928298, "dx": 4, "dy": -32, "anchor": "middle"},
+        {"name": "cape", "ms": 5.50, "bytes": 6109686, "dx": -16, "dy": 0, "anchor": "end"},
+        {"name": "zstd", "ms": 6.20, "bytes": 7385457, "dx": 8, "dy": 34, "anchor": "end"},
+        {"name": "lzma", "ms": 30.13, "bytes": 5894942, "dx": -14, "dy": -4, "anchor": "end"},
+        {"name": "gzip", "ms": 74.11, "bytes": 19892901, "dx": 16, "dy": -4, "anchor": "start"},
+        {"name": "uncompressed", "ms": 4.65, "bytes": 37145932, "dx": -14, "dy": -4, "anchor": "end"}
       ]},
-      {"name": "5–10 MiB", "max_ms": 48.0, "max_mib": 48.0, "points": [
-        {"name": "native", "ms": 5.14, "bytes": 7110410, "dx": 2, "dy": -30, "anchor": "middle"},
-        {"name": "zstd", "ms": 11.40, "bytes": 8616440, "dx": -16, "dy": 22, "anchor": "end"},
-        {"name": "cape", "ms": 13.15, "bytes": 6397243, "dx": -18, "dy": -4, "anchor": "end"},
-        {"name": "lzma", "ms": 42.60, "bytes": 6868268, "dx": 18, "dy": 28, "anchor": "middle"},
-        {"name": "gzip", "ms": 8.51, "bytes": 23578939, "dx": -16, "dy": -4, "anchor": "end"},
-        {"name": "uncompressed", "ms": 12.53, "bytes": 44185297, "dx": -16, "dy": -4, "anchor": "end"}
+      {"name": "10–50 MiB", "max_ms": 275.0, "max_mib": 195.0, "points": [
+        {"name": "native", "ms": 9.78, "bytes": 29827586, "dx": -2, "dy": -32, "anchor": "middle"},
+        {"name": "cape", "ms": 14.68, "bytes": 35448110, "dx": -14, "dy": -8, "anchor": "end"},
+        {"name": "zstd", "ms": 17.84, "bytes": 39991756, "dx": 8, "dy": 32, "anchor": "end"},
+        {"name": "lzma", "ms": 91.45, "bytes": 31549777, "dx": -14, "dy": -4, "anchor": "end"},
+        {"name": "gzip", "ms": 242.30, "bytes": 82572842, "dx": 16, "dy": -4, "anchor": "start"},
+        {"name": "uncompressed", "ms": 12.29, "bytes": 182473799, "dx": -14, "dy": -4, "anchor": "end"}
       ]}
     ]
   },
   "inside": {
-    "total_bytes": 1908546,
+    "total_bytes": 2092232,
     "parts": [
-      {"os": "Windows", "arch": "amd64", "bytes": 226062},
-      {"os": "Windows", "arch": "arm64", "bytes": 200171},
-      {"os": "macOS", "arch": "arm64", "bytes": 541089},
-      {"os": "macOS", "arch": "amd64", "bytes": 175150},
-      {"os": "Linux", "arch": "amd64", "bytes": 460501},
-      {"os": "Linux", "arch": "arm64", "bytes": 130846}
+      {"os": "Windows", "arch": "amd64", "bytes": 245142},
+      {"os": "Windows", "arch": "arm64", "bytes": 210081},
+      {"os": "macOS", "arch": "arm64", "bytes": 581027},
+      {"os": "macOS", "arch": "amd64", "bytes": 195957},
+      {"os": "Linux", "arch": "amd64", "bytes": 518698},
+      {"os": "Linux", "arch": "arm64", "bytes": 141479}
     ]
   },
   "platforms": {

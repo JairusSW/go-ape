@@ -70,7 +70,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - name: Build & execute CAPE v4 APE (default 1-wave, --level best 2-wave, GOAPE_NO_SIMD=1)
+      - name: Build & execute CAPE v4 APE (default best, GOAPE_NO_SIMD=1)
         shell: bash
         run: |
           set -euo pipefail
@@ -94,15 +94,11 @@ jobs:
           EOF
           (cd "$TMPDIR/app" && go mod init testapp)
           (cd "$TMPDIR/app" && "$TMPDIR/go-ape" build --reproducible --json -o "$TMPDIR/app.com" .)
-          (cd "$TMPDIR/app" && "$TMPDIR/go-ape" build --level best --reproducible -o "$TMPDIR/app_best.com" .)
           "$TMPDIR/go-ape" verify "$TMPDIR/app.com"
-          "$TMPDIR/go-ape" verify "$TMPDIR/app_best.com"
           "$TMPDIR/app.com"
-          "$TMPDIR/app_best.com"
           GOAPE_NO_SIMD=1 "$TMPDIR/app.com"
           if [ "$(uname -s)" = "Darwin" ] && arch -x86_64 true 2>/dev/null; then
             arch -x86_64 "$TMPDIR/app.com"
-            arch -x86_64 "$TMPDIR/app_best.com"
           fi
 
   corpora:

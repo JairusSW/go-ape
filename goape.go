@@ -288,6 +288,18 @@ func WithAutoAssimilate() BuildOption {
 	}
 }
 
+// WithLowMemory minimizes peak RAM during compilation and compression
+// (1 target at a time, 2 CAPE frame workers) for tight 2-4 GB VMs and CI containers.
+func WithLowMemory() BuildOption {
+	return func(c *buildConfig) error {
+		c.opts.PackOptions.LowMemory = true
+		if c.opts.Concurrency <= 0 {
+			c.opts.Concurrency = 1
+		}
+		return nil
+	}
+}
+
 // WithNoWineEscape disables automatic Wine detection in the Windows PE64 loader.
 // By default, when Unix targets are bundled alongside Windows, the Windows loader
 // detects Wine (via ntdll!wine_get_version) and hands execution back to host /bin/sh
@@ -479,6 +491,15 @@ func PackNoControlFlags() PackOption {
 func PackAutoAssimilate() PackOption {
 	return func(o *ape.Options) error {
 		o.AutoAssimilate = true
+		return nil
+	}
+}
+
+// PackLowMemory minimizes peak RAM during CAPE/EXDiff compression
+// (1 target at a time, 2 CAPE frame workers).
+func PackLowMemory() PackOption {
+	return func(o *ape.Options) error {
+		o.LowMemory = true
 		return nil
 	}
 }

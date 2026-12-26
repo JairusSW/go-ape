@@ -33,7 +33,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -93,17 +92,17 @@ func ParseCompression(s string) (Compression, error) {
 	}
 }
 
-// ParseCompressionLevel validates a compression level string ("fast", "default", "best", or "1"-"3").
+// ParseCompressionLevel validates a compression level string ("fast", "balanced", "default", "best", or "1"-"3").
 func ParseCompressionLevel(s string) (int, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "default", "balanced", "2":
+	case "", "default", "best", "max", "3":
+		return 3, nil
+	case "balanced", "2":
 		return 2, nil
 	case "fast", "1":
 		return 1, nil
-	case "best", "max", "3":
-		return 3, nil
 	default:
-		return 0, fmt.Errorf("unsupported compression level %q (want: fast, default, best, or 1-3)", s)
+		return 0, fmt.Errorf("unsupported compression level %q (want: fast, balanced, default, best, or 1-3)", s)
 	}
 }
 
@@ -145,8 +144,11 @@ type Options struct {
 	// Compression selects cape (default), zstd, lzma, gzip, or none for payloads.
 	Compression Compression
 	// CompressionLevel tunes CAPE compression speed vs ratio:
-	// 0 or 2 = default (1-wave parallel CAPE v4), 1 = fast (~3x faster builds), 3 = best (2-wave cross-frame dict).
+	// 0 or 3 = default/best (2-wave cross-frame dict + gopcln4), 2 = balanced (1-wave parallel CAPE v4), 1 = fast (~3x faster builds).
 	CompressionLevel int
+	// LowMemory trades build speed for minimal RAM usage (1 target at a time,
+	// 2 CAPE frame workers) for tight 2-4 GB VMs and CI containers.
+	LowMemory bool
 	// NoControlFlags disables the --assimilate and --go-ape-info bootstrapper flags
 	// so every argument is always forwarded verbatim to the Go binary.
 	NoControlFlags bool
@@ -507,7 +509,7 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 	if compressWinPE {
 		rawPEDictArch = "" // Windows PE is itself compressed in prepared[0], not raw at offset 0
 	}
-	if err := compressPreparedPayloads(prepared, prefix, rawPEDictArch, peRawBase, peSize, opts.CompressionLevel); err != nil {
+	if err := compressPreparedPayloads(prepared, prefix, rawPEDictArch, peRawBase, peSize, opts.CompressionLevel, opts.LowMemory); err != nil {
 		return nil, nil, err
 	}
 
@@ -600,7 +602,14 @@ func Pack(payloads []Payload, opts Options) ([]byte, *Manifest, error) {
 
 const maxZstdDictBytes = 32 << 20 // 32 MiB cap keeps runtime RAM and windowLog bounded
 
-func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, winArch string, peRawBase uint32, peSize int64, compLevel int) error {
+func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, winArch string, peRawBase uint32, peSize int64, compLevel int, lowMemory bool) error {
+	if compLevel <= 0 {
+		compLevel = 3
+	}
+	if lowMemory {
+		capeLowMemCount.Add(1)
+		defer capeLowMemCount.Add(-1)
+	}
 	var peDict []byte
 	if winArch != "" && int64(peRawBase) < peSize && peSize <= int64(len(prefix)) {
 		peDict = prefix[peRawBase:peSize]
@@ -626,41 +635,39 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 		}
 	}
 
-	// Pre-apply bijective executable transforms before dictionary selection:
-	// - CAPE: Go 1.20+ gopclntab delta + pctab de-interleaving (GO_PCLN)
-	// - arm64: BL/ADRP relative-to-absolute transform
-	// - amd64 (when not diffing against a raw uncompressed PE): chunked E8/E9 + RIP-relative x86-64 BCJ
-	transformed := make([][]byte, len(prepared))
-	for i := range prepared {
+	// Transform helper: lazily applies bijective executable transforms (gopcln4 / BCJ)
+	// so we only cache transformed buffers for targets actually referenced as bases.
+	transformTarget := func(i int) []byte {
 		if isNativeComp(prepared[i].compression) && len(prepared[i].rawData) >= 4096 {
 			cur := prepared[i].rawData
 			hasPcln := false
-			if prepared[i].compression == CompressionCape {
+			if prepared[i].compression == CompressionCape && compLevel >= 4 {
 				if enc, ok := goPclnEncode(cur); ok {
 					cur = enc
 					hasPcln = true
 				}
 			}
+			var out []byte
 			switch prepared[i].arch {
 			case "arm64":
-				transformed[i] = bcjARM64Encode(cur)
+				out = bcjARM64Encode(cur)
 				prepared[i].filter = FilterBCJARM64
 			case "amd64":
 				if len(peDict) == 0 || winArch != "amd64" {
-					transformed[i] = bcjX86EncodeChunkedFor(cur, prepared[i].compression)
+					out = bcjX86EncodeChunkedFor(cur, prepared[i].compression)
 					prepared[i].filter = FilterBCJX86
 				} else {
-					transformed[i] = cur
+					out = cur
 				}
 			default:
-				transformed[i] = cur
+				out = cur
 			}
 			if hasPcln {
 				prepared[i].filter = filterAddGoPcln(prepared[i].filter)
 			}
-		} else {
-			transformed[i] = prepared[i].rawData
+			return out
 		}
+		return prepared[i].rawData
 	}
 
 	// Precompute suffix arrays in parallel for each per-arch base dictionary.
@@ -685,66 +692,104 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 		return bases, tryPE
 	}
 
-	var peSuffixIdx *suffixIndex
-	archSuffixIdx := make(map[int]*suffixIndex)
-	needPEIdx := false
-	needArchIdx := make(map[int]bool)
-	for i := range prepared {
-		bases, tryPE := candIndicesFor(i)
-		if tryPE && prepared[i].arch == winArch {
-			needPEIdx = true
-		}
+	// Order targets so standalone and cross-arch bases (darwin/arm64, linux/amd64)
+	// start first at t=0, followed by same-arch EXDiff targets grouped by base so
+	// the longest targets never become tail stragglers.
+	order := make([]int, len(prepared))
+	for i := range order {
+		order[i] = i
+	}
+	primaryBase := func(idx int) int {
+		bases, tryPE := candIndicesFor(idx)
 		for _, bi := range bases {
-			if prepared[bi].arch == prepared[i].arch && len(transformed[bi]) > 0 && len(transformed[bi]) <= maxZstdDictBytes {
-				needArchIdx[bi] = true
+			if prepared[bi].arch == prepared[idx].arch {
+				return bi
 			}
 		}
+		if tryPE && len(peDict) > 0 && prepared[idx].arch == winArch {
+			return dictBaseWindowsPE
+		}
+		return dictBaseNone
 	}
-	{
-		var idxWG sync.WaitGroup
-		var idxMu sync.Mutex
-		if needPEIdx {
-			idxWG.Add(1)
-			go func() {
-				defer idxWG.Done()
-				peSuffixIdx = newSuffixIndex(peDict)
-			}()
+	sort.SliceStable(order, func(a, b int) bool {
+		return primaryBase(order[a]) < primaryBase(order[b])
+	})
+
+	// Track how many targets (including itself) need each target's transformed buffer
+	// so every target transforms at most once (race-free) and is freed immediately
+	// after its last consumer completes.
+	baseRefs := make([]int, len(prepared))
+	for _, idx := range order {
+		baseRefs[idx]++
+		bases, _ := candIndicesFor(idx)
+		for _, bi := range bases {
+			baseRefs[bi]++
 		}
-		for bi := range needArchIdx {
-			idxWG.Add(1)
-			go func(baseIdx int) {
-				defer idxWG.Done()
-				si := newSuffixIndex(transformed[baseIdx])
-				idxMu.Lock()
-				archSuffixIdx[baseIdx] = si
-				idxMu.Unlock()
-			}(bi)
+	}
+	tfLocks := make([]sync.Mutex, len(prepared))
+	transformed := make([][]byte, len(prepared))
+	getTransformed := func(i int) []byte {
+		tfLocks[i].Lock()
+		defer tfLocks[i].Unlock()
+		if transformed[i] == nil {
+			transformed[i] = transformTarget(i)
 		}
-		idxWG.Wait()
+		return transformed[i]
+	}
+	releaseTransformed := func(i int) {
+		tfLocks[i].Lock()
+		baseRefs[i]--
+		if baseRefs[i] <= 0 {
+			transformed[i] = nil
+		}
+		tfLocks[i].Unlock()
 	}
 
-	// Compress all Unix targets in parallel (bounded by NumCPU) for fast multi-target packing
-	// while preserving 100% deterministic output.
-	workers := runtime.NumCPU()
-	if workers > len(prepared) {
-		workers = len(prepared)
+	var sidxMu sync.Mutex
+	cachedSidxBase := dictBaseNone - 10
+	var cachedSidx *suffixIndex
+	getSuffixIndex := func(baseIdx int, data []byte) *suffixIndex {
+		if len(data) == 0 || len(data) > maxZstdDictBytes {
+			return nil
+		}
+		sidxMu.Lock()
+		defer sidxMu.Unlock()
+		if cachedSidx != nil && cachedSidxBase == baseIdx {
+			return cachedSidx
+		}
+		cachedSidx = nil // release previous suffix array before allocating the next
+		cachedSidx = newSuffixIndex(data)
+		cachedSidxBase = baseIdx
+		return cachedSidx
 	}
-	if workers < 1 {
-		workers = 1
+
+	// Run up to 3 targets concurrently (or 1 in LowMemory mode) so independent arch
+	// chains overlap single-threaded qsufsort/GRLC work while capeGlobalSem bounds
+	// total concurrent CAPE frame workers across all targets.
+	targetConc := 3
+	if lowMemory {
+		targetConc = 1
 	}
-	sem := make(chan struct{}, workers)
+	if targetConc > len(order) {
+		targetConc = len(order)
+	}
+	if targetConc < 1 {
+		targetConc = 1
+	}
+	tSem := make(chan struct{}, targetConc)
 	errs := make([]error, len(prepared))
-	var wg sync.WaitGroup
+	var twg sync.WaitGroup
 
-	for i := range prepared {
-		wg.Add(1)
+	for _, idx := range order {
+		tSem <- struct{}{}
+		twg.Add(1)
 		go func(idx int) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
+			defer twg.Done()
+			defer func() { <-tSem }()
 
 			p := &prepared[idx]
-			src := transformed[idx]
+			src := getTransformed(idx)
+			defer releaseTransformed(idx)
 			switch p.compression {
 			case CompressionNone:
 				p.storedData = p.rawData
@@ -759,24 +804,9 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 				isLZMA := (p.compression == CompressionLZMA)
 				isCape := (p.compression == CompressionCape)
 				isARM64 := (p.arch == "arm64")
-				var plain []byte
-				var err error
-				switch p.compression {
-				case CompressionLZMA:
-					plain, err = lzmaBytes(src)
-				case CompressionCape:
-					plain, err = capeBytesLevel(src, nil, isARM64, compLevel)
-				default:
-					plain, err = zstdBytes(src, nil)
-				}
-				if err != nil {
-					errs[idx] = fmt.Errorf("ape: %s %s/%s: %w", p.compression, p.os, p.arch, err)
-					return
-				}
 
 				type dictCand struct {
 					dict      []byte
-					sidx      *suffixIndex
 					baseIdx   int
 					crossArch bool
 				}
@@ -790,14 +820,10 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 							return
 						}
 					}
-					rawBase := transformed[bi]
+					rawBase := getTransformed(bi)
 					if len(rawBase) > 0 && len(rawBase) <= maxZstdDictBytes {
 						isCross := prepared[bi].arch != p.arch
-						var si *suffixIndex
-						if !isCross {
-							si = archSuffixIdx[bi]
-						}
-						cands = append(cands, dictCand{dict: rawBase, sidx: si, baseIdx: bi, crossArch: isCross})
+						cands = append(cands, dictCand{dict: rawBase, baseIdx: bi, crossArch: isCross})
 					}
 				}
 				candBases, tryPE := candIndicesFor(idx)
@@ -806,21 +832,20 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 				}
 				if tryPE && len(peDict) > 0 {
 					isCross := winArch != p.arch
-					var si *suffixIndex
-					if !isCross {
-						si = peSuffixIdx
-					}
-					cands = append(cands, dictCand{dict: peDict, sidx: si, baseIdx: dictBaseWindowsPE, crossArch: isCross})
+					cands = append(cands, dictCand{dict: peDict, baseIdx: dictBaseWindowsPE, crossArch: isCross})
 				}
 
-				best := plain
+				var best []byte
 				bestBaseIdx := dictBaseNone
 				bestDictLen := 0
 				usedEXDiff := false
 
+				// Try delta/EXDiff candidates FIRST: for same-arch EXDiff and cross-arch CAPE
+				// dictionaries on real binaries, delta is dramatically smaller than plain, so
+				// trying candidates first avoids 4-5 wasted full standalone compressions!
 				for _, c := range cands {
 					if !isLZMA && !isCape {
-						if delta, err := zstdBytes(src, c.dict); err == nil && len(delta) < len(best) {
+						if delta, err := zstdBytes(src, c.dict); err == nil && (best == nil || len(delta) < len(best)) {
 							best = delta
 							bestBaseIdx = c.baseIdx
 							bestDictLen = len(c.dict)
@@ -828,41 +853,104 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 						}
 					}
 					if isCape && c.crossArch {
-						if delta, err := capeBytesLevel(src, c.dict, isARM64, compLevel); err == nil && len(delta) < len(best) {
+						if delta, err := capeBytesLevel(src, c.dict, isARM64, compLevel); err == nil && (best == nil || len(delta) < len(best)) {
 							best = delta
 							bestBaseIdx = c.baseIdx
 							bestDictLen = len(c.dict)
 							usedEXDiff = false
 						}
 					}
-					if c.sidx != nil && len(src) >= 4096 {
+					if !c.crossArch && len(src) >= 4096 {
 						var exd []byte
 						var err error
-						switch p.compression {
-						case CompressionLZMA:
-							exd, err = exdiffCompressLZMA(c.sidx, src)
-						case CompressionCape:
-							exd, err = exdiffCompressCapeLevel(c.sidx, src, isARM64, compLevel)
-							if err == nil && c.baseIdx >= 0 && !c.crossArch && (p.arch == "arm64" || p.arch == "amd64") {
-								if relocPrefix, relocBase, ok := buildGoReloc(prepared[c.baseIdx].rawData, p.rawData, c.dict, isARM64); ok {
+						if p.compression == CompressionCape {
+							// Try GRLC Go-symbol-relocating EXDiff FIRST: it beats un-relocated EXDiff
+							// on Go binaries and avoids building a second suffix array + running
+							// EXDiff+CAPE twice per target!
+							// Hold capeHeavyIdxMu ONLY during qsufsort + parallel GXDF chunking (~0.9s),
+							// then drop relocIdx (35+ MiB) before running CAPE frame compression.
+							usedReloc := false
+							if c.baseIdx >= 0 && (p.arch == "arm64" || p.arch == "amd64") {
+								var relocPrefix []byte
+								var chunks [][]byte
+								var ranges [][2]int
+								var cerr error
+								capeHeavyIdxMu.Lock()
+								if rp, relocBase, ok := buildGoReloc(prepared[c.baseIdx].rawData, p.rawData, c.dict, isARM64); ok {
 									relocIdx := newSuffixIndex(relocBase)
-									if rexd, rerr := exdiffCompressCapeLevel(relocIdx, src, isARM64, compLevel); rerr == nil && len(relocPrefix)+len(rexd) < len(exd) {
+									chunks, ranges, cerr = exdiffEncodeCapeChunks(relocIdx, src)
+									relocIdx = nil
+									relocBase = nil
+									if cerr == nil {
+										relocPrefix = rp
+									}
+								}
+								capeHeavyIdxMu.Unlock()
+								if relocPrefix != nil {
+									if rexd, rerr := exdiffCompressCapeChunks(chunks, ranges, isARM64, compLevel); rerr == nil {
 										comb := make([]byte, len(relocPrefix)+len(rexd))
 										copy(comb, relocPrefix)
 										copy(comb[len(relocPrefix):], rexd)
 										exd = comb
+										usedReloc = true
 									}
 								}
 							}
-						default:
-							exd, err = exdiffCompress(c.sidx, src)
+							if !usedReloc {
+								var chunks [][]byte
+								var ranges [][2]int
+								capeHeavyIdxMu.Lock()
+								if sidx := getSuffixIndex(c.baseIdx, c.dict); sidx != nil {
+									chunks, ranges, err = exdiffEncodeCapeChunks(sidx, src)
+								}
+								capeHeavyIdxMu.Unlock()
+								if err == nil && len(chunks) > 0 {
+									exd, err = exdiffCompressCapeChunks(chunks, ranges, isARM64, compLevel)
+								}
+							}
+						} else {
+							capeHeavyIdxMu.Lock()
+							if sidx := getSuffixIndex(c.baseIdx, c.dict); sidx != nil {
+								if p.compression == CompressionLZMA {
+									exd, err = exdiffCompressLZMA(sidx, src)
+								} else {
+									exd, err = exdiffCompress(sidx, src)
+								}
+							}
+							capeHeavyIdxMu.Unlock()
 						}
-						if err == nil && len(exd) < len(best) {
+						if err == nil && len(exd) > 0 && (best == nil || len(exd) < len(best)) {
 							best = exd
 							bestBaseIdx = c.baseIdx
 							bestDictLen = len(c.dict)
 							usedEXDiff = true
 						}
+					}
+				}
+
+				// Compute standalone plain compression if no candidate ran, or if delta didn't
+				// clearly win (e.g., tiny or unrelated binaries in `go-ape pack`).
+				needPlain := best == nil || (len(src) < 65536) || (!usedEXDiff && len(best) >= len(src)*55/100) || (usedEXDiff && len(best) >= len(src)*35/100)
+				if needPlain {
+					var plain []byte
+					var err error
+					switch p.compression {
+					case CompressionLZMA:
+						plain, err = lzmaBytes(src)
+					case CompressionCape:
+						plain, err = capeBytesLevel(src, nil, isARM64, compLevel)
+					default:
+						plain, err = zstdBytes(src, nil)
+					}
+					if err != nil {
+						errs[idx] = fmt.Errorf("ape: %s %s/%s: %w", p.compression, p.os, p.arch, err)
+						return
+					}
+					if best == nil || len(plain) <= len(best) {
+						best = plain
+						bestBaseIdx = dictBaseNone
+						bestDictLen = 0
+						usedEXDiff = false
 					}
 				}
 
@@ -893,12 +981,16 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 						}
 					}
 				}
+				for _, bi := range candBases {
+					releaseTransformed(bi)
+				}
 			default:
 				errs[idx] = fmt.Errorf("ape: unsupported compression %q", p.compression)
 			}
-		}(i)
+		}(idx)
 	}
-	wg.Wait()
+	twg.Wait()
+	cachedSidx = nil
 	for _, err := range errs {
 		if err != nil {
 			return err

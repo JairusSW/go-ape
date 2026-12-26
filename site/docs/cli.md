@@ -36,8 +36,8 @@ Machine-readable CLI schema: `https://go-ape.jairus.dev/docs/cli.json` (also ava
 - `--targets <list>`: Explicit `os/arch` pairs or presets `default` (6), `unix` (4), `all` (14+BIOS), `max` (all 28) (`build` only)
 - `-t, --target <os/arch=path>` / `--<os>-<arch> <path>`: Input pre-built executable (`pack` only, repeatable)
 - `--compress <mode>`: `cape` (default, CAPE v4), `zstd`, `lzma`, `gzip`, or `none`
-- `--level <fast|default|best|1-3>`: CAPE v4 effort (`1`/`fast`, `2`/`default` 1-wave, `3`/`best` 2-wave)
-- `--fast`: Shorthand for `--level fast`
+- `--fast`: Faster dev builds (~3× quicker CAPE compression)
+- `--low-memory`: Minimize peak RAM during compilation & compression (`160 MiB` limit, 1 target / 2 CAPE workers)
 - `--reproducible`: Enforce `-trimpath`, `-buildid=`, and fixed ZIP timestamps (`build` only)
 - `--json`: Output build summary (path, size, format, `cape_version`, entries, SHA-256) as JSON (`build` only)
 - `--asset <[zip=]file>`: Bundle an extra file into the PKZIP overlay (repeatable)

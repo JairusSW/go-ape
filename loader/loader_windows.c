@@ -1088,9 +1088,13 @@ static int try_escape_wine(
         return -1;
     }
 
+    /* Wine sets PATH to Windows paths (C:\windows\system32;...), which breaks
+     * POSIX stub commands (uname/dd/gzip) on cold hosts without a pre-warmed
+     * fast-loader. Restore standard Unix PATH if /bin and /usr/bin are absent. */
     static WCHAR sh_cmd[32768];
     size_t pos = 0;
-    pos = wappend_ascii(sh_cmd, pos, 32768, "/bin/sh \"");
+    pos = wappend_ascii(sh_cmd, pos, 32768,
+        "/bin/sh -c \"case :$PATH: in *:/bin:*|*:/usr/bin:*);;*)PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin;export PATH;;esac;exec /bin/sh \\\"$@\\\"\" -- \"");
     if (api->wine_get_unix_file_name) {
         const char *upath = api->wine_get_unix_file_name(g_path_buf);
         if (!upath || !upath[0]) return -1;

@@ -39,20 +39,14 @@
 
 ## Install
 
-**With Go (recommended)** — installs into `~/.go-ape/bin` (or `%USERPROFILE%\.go-ape\bin` on Windows) and adds it to `PATH`:
-
-```sh
-go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
-# Pin a specific version:
-go run github.com/JairusSW/go-ape/cmd/go-ape@v0.4.0 install
-```
+Recommended installers — all install into `~/.go-ape/bin` (or `%USERPROFILE%\.go-ape\bin` on Windows), add it to `PATH`, and pre-warm the native fast-loader:
 
 **macOS & Linux** (`curl`, no Go required):
 
 ```sh
 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 # Pin a specific version:
-curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh
 ```
 
 **Windows (PowerShell)** (`irm`, no Go required):
@@ -60,10 +54,18 @@ curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh
 ```powershell
 irm https://go-ape.jairus.dev/install.ps1 | iex
 # Pin a specific version:
-$env:GOAPE_VERSION="v0.4.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+$env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```
 
-**Classic `go install`** (or grab a pre-built archive / universal `go-ape.com` from [GitHub Releases](https://github.com/JairusSW/go-ape/releases)):
+**With Go (`go run`)**:
+
+```sh
+go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
+# Pin a specific version:
+go run github.com/JairusSW/go-ape/cmd/go-ape@v0.5.0 install
+```
+
+**Manual / `go install`** (binary-only into `$GOPATH/bin`, or grab a pre-built archive / universal `go-ape.com` from [GitHub Releases](https://github.com/JairusSW/go-ape/releases)):
 
 ```sh
 go install github.com/JairusSW/go-ape/cmd/go-ape@latest
@@ -150,37 +152,37 @@ Up and to the right is better. CAPE is a custom-built compression algorithm made
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/readme/startup-dark.svg">
-  <img src=".github/images/readme/startup-light.svg" alt="Startup time against file size averaged across 0–5 MiB and 5–10 MiB Go workloads for native, zstd, cape, lzma, gzip and uncompressed builds. Numbers are in the table below." width="100%">
+  <img src=".github/images/readme/startup-light.svg" alt="Startup time against file size averaged across 0–10 MiB and 10–50 MiB real Go OSS projects for native, cape, zstd, lzma, gzip and uncompressed builds. Numbers are in the table below." width="100%">
 </picture>
 
 <details>
 <summary><b>Benchmark numbers (size & startup)</b></summary>
 
-Averaged across representative 6-platform Go APEs (`windows/{amd64,arm64}`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone `darwin/arm64` native builds (0–5 MiB: 5 workloads from 1.5–3.9 MiB native; 5–10 MiB: 4 HTTP/network/CLI workloads from 6.0–8.6 MiB native; cold-start payload disk writes: `0 B` across native loaders):
+Averaged across real-world 6-platform Go OSS APEs (`windows/{amd64,arm64}`, `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`) vs. standalone `darwin/arm64` native builds (`0–10 MiB`: `age`, `fzf`, `gojq`, `go-ape`; `10–50 MiB`: `esbuild`, `lazygit`, `task`; payload disk writes: `0 B` across native loaders):
 
-#### Startup time & 6-platform APE size (workload averages)
+#### Startup time & 6-platform APE size (real Go OSS averages)
 
-| Bucket | Mode | Avg Startup | Avg Size |
-| --- | --- | ---: | ---: |
-| **0–5 MiB** | `native` (`darwin/arm64`) | `3.13 ms` | `2.29 MiB` (`2,397,333 B`) |
-| **0–5 MiB** | `gzip` (6 targets, warm cache) | `6.15 ms` | `7.42 MiB` (`7,782,047 B`) |
-| **0–5 MiB** | `none` / uncompressed (6 targets) | `6.67 ms` | `14.21 MiB` (`14,900,899 B`) |
-| **0–5 MiB** | `zstd` (6 targets) | `7.24 ms` | `3.21 MiB` (`3,364,995 B`) |
-| **0–5 MiB** | **`cape` (6 targets, default)** | `8.75 ms` | `2.42 MiB` (`2,535,541 B`) |
-| **0–5 MiB** | `lzma` (6 targets) | `16.47 ms` | `2.47 MiB` (`2,590,423 B`) |
-| **5–10 MiB** | `native` (`darwin/arm64`) | `5.14 ms` | `6.78 MiB` (`7,110,410 B`) |
-| **5–10 MiB** | `gzip` (6 targets, warm cache) | `8.51 ms` | `22.49 MiB` (`23,578,939 B`) |
-| **5–10 MiB** | `zstd` (6 targets) | `11.40 ms` | `8.22 MiB` (`8,616,440 B`) |
-| **5–10 MiB** | `none` / uncompressed (6 targets) | `12.53 ms` | `42.14 MiB` (`44,185,297 B`) |
-| **5–10 MiB** | **`cape` (6 targets, default)** | `13.15 ms` | `6.10 MiB` (`6,397,243 B`) |
-| **5–10 MiB** | `lzma` (6 targets) | `42.60 ms` | `6.55 MiB` (`6,868,268 B`) |
+| Bucket | Mode | Cold (with loader) | Cold (no loader · default) | Avg Size |
+| --- | --- | ---: | ---: | ---: |
+| **0–10 MiB** | `native` (`darwin/arm64`) | `4.0 ms` | `3.9 ms` | `5.7 MiB` |
+| **0–10 MiB** | **`cape` (6 targets, default)** | **`5.5 ms`** | **`42.3 ms`** | **`5.8 MiB`** |
+| **0–10 MiB** | `zstd` (6 targets) | `6.2 ms` | `47.8 ms` | `7.0 MiB` |
+| **0–10 MiB** | `lzma` (6 targets) | `30.1 ms` | `70.3 ms` | `5.6 MiB` |
+| **0–10 MiB** | `gzip` (6 targets) | `74.1 ms` | `74.1 ms` | `19.0 MiB` |
+| **0–10 MiB** | `none` / uncompressed (6 targets) | `4.7 ms` | `41.3 ms` | `35.4 MiB` |
+| **10–50 MiB** | `native` (`darwin/arm64`) | `9.8 ms` | `10.4 ms` | `28.4 MiB` |
+| **10–50 MiB** | **`cape` (6 targets, default)** | **`14.7 ms`** | **`42.8 ms`** | **`33.8 MiB`** |
+| **10–50 MiB** | `zstd` (6 targets) | `17.8 ms` | `56.2 ms` | `38.1 MiB` |
+| **10–50 MiB** | `lzma` (6 targets) | `91.5 ms` | `128.4 ms` | `30.1 MiB` |
+| **10–50 MiB** | `gzip` (6 targets) | `242.3 ms` | `242.3 ms` | `78.7 MiB` |
+| **10–50 MiB** | `none` / uncompressed (6 targets) | `12.3 ms` | `47.2 ms` | `174.0 MiB` |
 
 #### Standalone native binary sizes vs. single 6-platform `cape` (CAPE v4) APE
 
 | Workload | `windows/amd64` | `windows/arm64` | `darwin/arm64` | `darwin/amd64` | `linux/amd64` | `linux/arm64` | 6-Target APE (`cape`) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Small CLI** | `1.58 MiB` | `1.50 MiB` | `1.50 MiB` | `1.55 MiB` | `1.45 MiB` | `1.50 MiB` | **`1.82 MiB`** |
-| **HTTP server** | `6.59 MiB` | `5.96 MiB` | `6.04 MiB` | `6.54 MiB` | `6.39 MiB` | `5.88 MiB` | **`5.47 MiB`** |
+| **Small CLI** | `1.58 MiB` | `1.49 MiB` | `1.50 MiB` | `1.55 MiB` | `1.44 MiB` | `1.50 MiB` | **`2.00 MiB`** |
+| **HTTP server** | `4.73 MiB` | `4.32 MiB` | `4.41 MiB` | `4.71 MiB` | `4.58 MiB` | `4.31 MiB` | **`4.54 MiB`** |
 
 </details>
 
@@ -231,8 +233,8 @@ go-ape build --targets linux/amd64,darwin/arm64 -o app.com ./cmd/app
 go-ape build --asset data/model.bin=./model.bin --metadata version=1.0.0 -o app.com .
 
 # Choose compression: cape (default, lzma-class size at zstd-class speed), zstd, lzma, gzip, or none:
-go-ape build --fast -o app-dev.com .              # ~3x faster dev builds (--level fast)
-go-ape build --level best --reproducible -o app.com .
+go-ape build --fast -o app-dev.com .              # ~3x faster dev builds
+go-ape build --reproducible -o app.com .
 go-ape build --compress zstd -o app-zstd.com .
 go-ape build --fast-windows -o app-win0ms.com .
 

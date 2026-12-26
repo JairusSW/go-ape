@@ -2,12 +2,13 @@
 # go-ape installer bootstrap (inspired by wago).
 #
 #   curl -fsSL https://go-ape.jairus.dev/install.sh | sh
-#   curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh
+#   curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh
 #
 # Environment variables:
-#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.2.0)
+#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.5.0)
 #   GOAPE_INSTALL_DIR   Install directory (default: $HOME/.go-ape/bin)
 #   GOAPE_NO_PATH       Set to 1 to skip editing shell rc files
+#   GOAPE_NO_LOADER     Set to 1 to skip pre-warming the native fast-loader
 #   GOAPE_REPO          GitHub repo (default: JairusSW/go-ape)
 set -eu
 
@@ -217,8 +218,33 @@ if [ "$installed" = "0" ]; then
 	die "no release binary found for $os/$arch ($tag)"
 fi
 
-# Pre-warm native fast-loader if supported on this host
-"$install_dir/go-ape" install-loader >/dev/null 2>&1 || true
+# Pre-warm native fast-loader if supported on this host (prompt when interactive)
+if [ "${GOAPE_NO_LOADER:-0}" != "1" ]; then
+	want_loader=1
+	if [ -t 0 ]; then
+		printf 'go-ape: pre-warm native fast-loader for faster startup? [Y/n] '
+		read -r ans || ans=""
+		case "$ans" in
+			n|N|no|NO) want_loader=0 ;;
+		esac
+	fi
+	if [ "$want_loader" = "1" ]; then
+		"$install_dir/go-ape" install-loader >/dev/null 2>&1 && say "pre-warmed native fast-loader" || true
+	fi
+fi
 
 update_path
 say "installed $("$install_dir/go-ape" version 2>/dev/null || printf 'go-ape %s' "$tag") -> $install_dir/go-ape"
+
+# On Linux, warn if a Wine/WSL binfmt_misc MZ handler is active and suggest install-binfmt
+if [ "$os" = "linux" ] && [ -d /proc/sys/fs/binfmt_misc ]; then
+	for f in /proc/sys/fs/binfmt_misc/*; do
+		[ -r "$f" ] || continue
+		name=$(basename "$f")
+		case "$name" in status|register|go-ape*) continue ;; esac
+		if grep -q '^enabled' "$f" 2>/dev/null && grep -q '^magic 4d5a' "$f" 2>/dev/null; then
+			say "tip: Linux binfmt_misc handler '$name' intercepts MZ headers (Wine/WSL); run 'sudo go-ape install-binfmt' once for 0ms native execution without Wine handoff"
+			break
+		fi
+	done
+fi

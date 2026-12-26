@@ -1,10 +1,10 @@
 # go-ape Windows installer (inspired by wago).
 #
 #   irm https://go-ape.jairus.dev/install.ps1 | iex
-#   $env:GOAPE_VERSION="v0.2.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+#   $env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 #
 # Environment variables:
-#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.2.0)
+#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.5.0)
 #   GOAPE_INSTALL_DIR   Install directory (default: $env:USERPROFILE\.go-ape\bin)
 #   GOAPE_NO_PATH       Set to 1 to skip updating User PATH
 #   GOAPE_REPO          GitHub repo (default: JairusSW/go-ape)

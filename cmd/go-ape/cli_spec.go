@@ -64,8 +64,8 @@ func buildCLIDocument() cliDocument {
 					{Flag: "--arch", Arg: "<list>", Default: "default", Description: "Comma-separated arches (amd64, arm64, riscv64, 386, arm, ppc64le, ppc64, s390x, loong64) or presets (default, all)"},
 					{Flag: "--targets", Arg: "<list>", Default: "default (6 targets)", Description: "Explicit comma-separated os/arch pairs or presets (default, unix, all, max). Mutually exclusive with --os/--arch"},
 					{Flag: "--compress", Arg: "<mode>", Default: "cape", Description: "Compression mode: cape, zstd, lzma, gzip, or none"},
-					{Flag: "--level", Arg: "<fast|default|best|1-3>", Default: "default (2)", Description: "CAPE compression effort (1/fast ~3x quicker builds, 2/default 1-wave, 3/best 2-wave)"},
-					{Flag: "--fast", Arg: "", Default: "false", Description: "Shorthand for --level fast"},
+					{Flag: "--fast", Arg: "", Default: "false", Description: "Faster dev builds (~3x quicker CAPE compression)"},
+					{Flag: "--low-memory", Arg: "", Default: "false", Description: "Minimize peak RAM during compilation & compression (160 MiB limit, 1 target / 2 CAPE workers)"},
 					{Flag: "--reproducible", Arg: "", Default: "false", Description: "Enforce byte-for-byte reproducible builds (-trimpath, -buildid=, fixed ZIP timestamps)"},
 					{Flag: "--json", Arg: "", Default: "false", Description: "Output build summary (path, size, targets, SHA-256 digests) as formatted JSON"},
 					{Flag: "--asset", Arg: "<[zip=]file>", Default: "", Description: "Bundle an extra file into the PKZIP overlay (repeatable; readable via zipfs)"},
@@ -100,8 +100,8 @@ func buildCLIDocument() cliDocument {
 					{Flag: "-o, --output", Arg: "<file>", Default: "(required)", Description: "Output APE file path"},
 					{Flag: "-t, --target", Arg: "<os/arch=path>", Default: "", Description: "Add a pre-built binary for os/arch (repeatable). Shorthand --<os>-<arch> <path> also supported"},
 					{Flag: "--compress", Arg: "<mode>", Default: "cape", Description: "Compression mode: cape, zstd, lzma, gzip, or none"},
-					{Flag: "--level", Arg: "<fast|default|best|1-3>", Default: "default (2)", Description: "CAPE compression effort"},
-					{Flag: "--fast", Arg: "", Default: "false", Description: "Shorthand for --level fast"},
+					{Flag: "--fast", Arg: "", Default: "false", Description: "Faster dev builds (~3x quicker CAPE compression)"},
+					{Flag: "--low-memory", Arg: "", Default: "false", Description: "Minimize peak RAM during compilation & compression (160 MiB limit, 1 target / 2 CAPE workers)"},
 					{Flag: "--asset", Arg: "<[zip=]file>", Default: "", Description: "Bundle extra file into PKZIP overlay (repeatable)"},
 					{Flag: "--metadata", Arg: "<k=v>", Default: "", Description: "Attach metadata key=value (repeatable)"},
 					{Flag: "--fast-windows", Arg: "", Default: "false", Description: "Embed Windows PE uncompressed at offset 0"},
@@ -485,8 +485,8 @@ func runHelp(args []string) error {
 }
 
 var knownGoApeBuildFlags = []string{
-	"--output", "--os", "--arch", "--targets", "--compress", "--level",
-	"--fast", "--reproducible", "--json", "--asset", "--asset-dir", "--metadata",
+	"--output", "--os", "--arch", "--targets", "--compress",
+	"--fast", "--low-memory", "--reproducible", "--json", "--asset", "--asset-dir", "--metadata",
 	"--tinygo", "--cgo", "--fast-windows", "--no-wine-escape", "--auto-assimilate",
 	"--no-loader", "--no-control-flags", "--keep-symbols",
 	"--bios", "--bios-message", "--bios-code", "--jobs", "--verbose",

@@ -21,23 +21,20 @@ All **28 targets** fit in a single `.com` file simultaneously via `go-ape`'s aut
 - **Default (`go-ape build` with no target flags):** 6 targets — `windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`.
 - **`--targets unix`:** 4 targets — `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64` (drops Windows `MZ` header for a direct `#!/bin/sh` shebang).
 - **`--targets all`:** 14 targets — the 6 defaults + `linux/riscv64`, `freebsd/{amd64,arm64}`, `openbsd/{amd64,arm64}`, `netbsd/{amd64,arm64}`, and `bios`.
-- **`--arch all`:** selects `amd64,arm64,riscv64` (pass explicit arches for `386,arm,ppc64le,ppc64,s390x,loong64`).
-- **All 28 targets:** pass `--targets windows/amd64,windows/arm64,darwin/arm64,darwin/amd64,linux/amd64,linux/arm64,linux/riscv64,linux/386,linux/arm,linux/ppc64le,linux/ppc64,linux/s390x,linux/loong64,freebsd/amd64,freebsd/arm64,freebsd/riscv64,freebsd/386,freebsd/arm,openbsd/amd64,openbsd/arm64,openbsd/riscv64,openbsd/386,openbsd/arm,netbsd/amd64,netbsd/arm64,netbsd/386,netbsd/arm,bios`.
+- **`--arch all`:** selects all 9 supported architectures (`amd64,arm64,riscv64,386,arm,ppc64le,ppc64,s390x,loong64`).
+- **`--targets max`:** selects all 28 targets (all 27 OS/arch + BIOS).
 
 ## Compression Modes & Benchmarks
 
 Default compression is **`cape`** (CAPE v4: 4-stream LUT Huffman + LZ77 + `GRLC` Go-symbol-relocating `EXDiff` + BCJ + Go `gopcln4` transforms).
 
-| Mode | Best For | 0–5 MiB Avg (macOS) | 5–10 MiB Avg (macOS) |
+| Mode | Best For | 0–10 MiB Avg (macOS, 6 targets) | 10–50 MiB Avg (macOS, 6 targets) |
 | --- | --- | ---: | ---: |
-| `native` (1 target) | Baseline | `3.15 ms` · `2.56 MiB` | `5.41 ms` · `6.00 MiB` |
-| **`cape` (default)** | Smallest + fast startup | `7.55 ms` · `2.57 MiB` | `10.98 ms` · `5.20 MiB` |
-| `zstd` | Slightly faster start on small CLIs | `6.69 ms` · `3.29 MiB` | `11.42 ms` · `6.61 MiB` |
-| `lzma` | Standard LZMA1 format | `19.18 ms` · `2.57 MiB` | `32.23 ms` · `5.20 MiB` |
-| `gzip` | Plain POSIX `gzip` fallback | `7.66 ms` · `7.40 MiB` | `11.53 ms` · `16.89 MiB` |
-| `none` | Zero decompression / zero-copy `mmap` | `6.29 ms` · `13.34 MiB` | `9.37 ms` · `31.14 MiB` |
+| `native` (1 target) | Baseline | `4.0 ms` · `5.7 MiB` | `9.8 ms` · `28.4 MiB` |
+| **`cape` (default)** | Smallest + fastest compressed startup | `5.5 ms` · `5.8 MiB` | `14.7 ms` · `33.8 MiB` |
+| `zstd` | Standard Zstandard format | `6.2 ms` · `7.0 MiB` | `17.8 ms` · `38.1 MiB` |
+| `lzma` | Standard LZMA1 format | `30.1 ms` · `5.6 MiB` | `91.5 ms` · `30.1 MiB` |
+| `gzip` | Plain POSIX `gzip` (`--no-loader`) | `74.1 ms` · `19.0 MiB` | `242.3 ms` · `78.7 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `4.7 ms` · `35.4 MiB` | `12.3 ms` · `174.0 MiB` |
 
-Tune CAPE build speed vs size with `--level`:
-- `--fast` (`--level fast` / `1`): ~3× faster dev builds.
-- `--level default` (`2`): balanced 1-wave CAPE v4 (default).
-- `--level best` (`3`): deeper chains + extra refinement pass for releases.
+CAPE always uses maximum compression by default; pass `--fast` for ~3× faster dev builds.

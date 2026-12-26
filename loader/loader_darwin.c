@@ -596,20 +596,128 @@ static int apply_bind_stream(
     return 0;
 }
 
+struct fixup_seg_desc {
+    const struct dyld_chained_starts_in_segment *ss;
+    uint32_t page_base;
+    uint16_t page_count;
+};
+
+struct fixup_ic_chunk {
+    void  *addr;
+    size_t len;
+};
+
+struct fixup_pool {
+    struct fixup_seg_desc segs[MAX_SEGS];
+    int                   nsegs;
+    uint32_t              total_pages;
+    uint32_t              next_page;
+    struct fixup_ic_chunk ic_chunks[64];
+    int                   nic;
+    int                   next_ic;
+    uintptr_t             base_addr;
+    size_t                span;
+    int64_t               slide;
+    const uintptr_t      *imports;
+    uint32_t              imports_count;
+    int                   err;
+};
+
+static int apply_fixup_page(
+    const struct dyld_chained_starts_in_segment *ss, uint16_t pg,
+    uintptr_t base_addr, size_t span, int64_t slide,
+    const uintptr_t *imports, uint32_t imports_count
+) {
+    uint16_t start = ss->page_start[pg];
+    if (start == DYLD_CHAINED_PTR_START_NONE) return 0;
+    if (start & DYLD_CHAINED_PTR_START_MULTI) return -1;
+
+    uint64_t rel = ss->segment_offset + (uint64_t)pg * ss->page_size + start;
+    int is_off = (ss->pointer_format == DYLD_CHAINED_PTR_64_OFFSET);
+    for (;;) {
+        if (__builtin_expect(span < 8 || rel > span - 8, 0)) return -1;
+        uint8_t *loc = (uint8_t *)(base_addr + rel);
+        uint64_t raw;
+        memcpy(&raw, loc, 8);
+        uint64_t is_bind = raw >> 63;
+        uint64_t next = (raw >> 51) & 0xFFFULL;
+        uint64_t out_val;
+        if (__builtin_expect(is_bind != 0, 0)) {
+            uint32_t ord = (uint32_t)(raw & 0xFFFFFFULL);
+            uint64_t add = (raw >> 24) & 0xFFULL;
+            if (__builtin_expect(ord >= imports_count, 0)) return -1;
+            out_val = (uint64_t)(imports[ord] + add);
+        } else {
+            uint64_t target = raw & 0xFFFFFFFFFULL;
+            uint64_t high8 = (raw >> 36) & 0xFFULL;
+            if (is_off) {
+                out_val = ((uint64_t)base_addr + target) | (high8 << 56);
+            } else {
+                out_val = (uint64_t)((int64_t)target + slide) | (high8 << 56);
+            }
+        }
+        memcpy(loc, &out_val, 8);
+        if (next == 0) break;
+        rel += next * 4;
+    }
+    return 0;
+}
+
+static void *fixup_pool_worker(void *arg) {
+    struct fixup_pool *p = (struct fixup_pool *)arg;
+    /* 1. Process parallel icache invalidation chunks first (short & cache-local). */
+    for (;;) {
+        int ci = __atomic_fetch_add(&p->next_ic, 1, __ATOMIC_RELAXED);
+        if (ci >= p->nic) break;
+        sys_icache_invalidate(p->ic_chunks[ci].addr, p->ic_chunks[ci].len);
+    }
+    /* 2. Process chained fixup pages in batches of 16. */
+    for (;;) {
+        if (__atomic_load_n(&p->err, __ATOMIC_RELAXED)) break;
+        uint32_t start_pg = __atomic_fetch_add(&p->next_page, 16u, __ATOMIC_RELAXED);
+        if (start_pg >= p->total_pages) break;
+        uint32_t end_pg = start_pg + 16u;
+        if (end_pg > p->total_pages) end_pg = p->total_pages;
+        for (uint32_t g = start_pg; g < end_pg; g++) {
+            for (int si = 0; si < p->nsegs; si++) {
+                uint32_t b = p->segs[si].page_base;
+                if (g >= b && g < b + p->segs[si].page_count) {
+                    if (apply_fixup_page(p->segs[si].ss, (uint16_t)(g - b),
+                                         p->base_addr, p->span, p->slide,
+                                         p->imports, p->imports_count) != 0) {
+                        __atomic_store_n(&p->err, 1, __ATOMIC_RELAXED);
+                        return NULL;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
 static int apply_chained_fixups(
     const uint8_t *data, size_t size,
     uintptr_t base_addr, size_t span, int64_t slide,
-    void **handles, int ndylibs
+    void **handles, int ndylibs,
+    void *ic_addr, size_t ic_len
 ) {
     if (size < sizeof(struct dyld_chained_fixups_header)) return -1;
     const struct dyld_chained_fixups_header *hdr = (const struct dyld_chained_fixups_header *)data;
     if (hdr->fixups_version != 0 || hdr->symbols_format != 0) return -1;
     if (hdr->starts_offset >= size || hdr->imports_offset > size || hdr->symbols_offset > size) return -1;
 
+    uintptr_t stack_imports[256];
     uintptr_t *imports = NULL;
+    int imports_alloc = 0;
     if (hdr->imports_count > 0) {
-        imports = calloc(hdr->imports_count, sizeof(uintptr_t));
-        if (!imports) return -1;
+        if (hdr->imports_count <= 256) {
+            imports = stack_imports;
+        } else {
+            imports = calloc(hdr->imports_count, sizeof(uintptr_t));
+            if (!imports) return -1;
+            imports_alloc = 1;
+        }
     }
 
     const uint8_t *imp_base = data + hdr->imports_offset;
@@ -657,6 +765,14 @@ static int apply_chained_fixups(
     const struct dyld_chained_starts_in_image *img_starts = (const struct dyld_chained_starts_in_image *)starts_base;
     if (sizeof(uint32_t) + (size_t)img_starts->seg_count * sizeof(uint32_t) > starts_avail) goto fail;
 
+    struct fixup_pool pool;
+    memset(&pool, 0, sizeof(pool));
+    pool.base_addr = base_addr;
+    pool.span = span;
+    pool.slide = slide;
+    pool.imports = imports;
+    pool.imports_count = hdr->imports_count;
+
     for (uint32_t s = 0; s < img_starts->seg_count; s++) {
         uint32_t seg_off = img_starts->seg_info_offset[s];
         if (seg_off == 0) continue;
@@ -668,47 +784,63 @@ static int apply_chained_fixups(
         if (seg_off + offsetof(struct dyld_chained_starts_in_segment, page_start) + (size_t)ss->page_count * sizeof(uint16_t) > starts_avail) {
             goto fail;
         }
-
-        for (uint16_t pg = 0; pg < ss->page_count; pg++) {
-            uint16_t start = ss->page_start[pg];
-            if (start == DYLD_CHAINED_PTR_START_NONE) continue;
-            if (start & DYLD_CHAINED_PTR_START_MULTI) goto fail;
-
-            uint64_t rel = ss->segment_offset + (uint64_t)pg * ss->page_size + start;
-            for (;;) {
-                if (span < 8 || rel > span - 8) goto fail;
-                uint8_t *loc = (uint8_t *)(base_addr + rel);
-                uint64_t raw;
-                memcpy(&raw, loc, 8);
-                uint64_t is_bind = raw >> 63;
-                uint64_t next = (raw >> 51) & 0xFFFULL;
-                uint64_t out_val;
-                if (is_bind) {
-                    uint32_t ord = (uint32_t)(raw & 0xFFFFFFULL);
-                    uint64_t add = (raw >> 24) & 0xFFULL;
-                    if (ord >= hdr->imports_count) goto fail;
-                    out_val = (uint64_t)(imports[ord] + add);
-                } else {
-                    uint64_t target = raw & 0xFFFFFFFFFULL;
-                    uint64_t high8 = (raw >> 36) & 0xFFULL;
-                    if (ss->pointer_format == DYLD_CHAINED_PTR_64_OFFSET) {
-                        out_val = ((uint64_t)base_addr + target) | (high8 << 56);
-                    } else {
-                        out_val = (uint64_t)((int64_t)target + slide) | (high8 << 56);
-                    }
-                }
-                memcpy(loc, &out_val, 8);
-                if (next == 0) break;
-                rel += next * 4;
-            }
+        if (ss->page_count > 0 && pool.nsegs < MAX_SEGS) {
+            pool.segs[pool.nsegs].ss = ss;
+            pool.segs[pool.nsegs].page_base = pool.total_pages;
+            pool.segs[pool.nsegs].page_count = ss->page_count;
+            pool.nsegs++;
+            pool.total_pages += ss->page_count;
         }
     }
 
-    free(imports);
-    return 0;
+    if (ic_addr && ic_len > 0) {
+        size_t chunk_sz = 512u * 1024u;
+        size_t off = 0;
+        while (off < ic_len && pool.nic < 64) {
+            size_t take = ic_len - off;
+            if (take > chunk_sz && pool.nic + 1 < 64) take = chunk_sz;
+            pool.ic_chunks[pool.nic].addr = (uint8_t *)ic_addr + off;
+            pool.ic_chunks[pool.nic].len = take;
+            pool.nic++;
+            off += take;
+        }
+    }
+
+    int nw = 0;
+    if (pool.total_pages >= 64u || pool.nic >= 4) {
+        nw = (int)(pool.total_pages / 32u) + (pool.nic / 2);
+        if (nw > 8) nw = 8;
+        if (nw < 2) nw = 2;
+        long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+        if (ncpu > 0 && nw > (int)ncpu) nw = (int)ncpu;
+    }
+
+    if (nw > 1) {
+        pthread_t threads[8];
+        int spawned[8];
+        pthread_attr_t pattr;
+        int has_pattr = (pthread_attr_init(&pattr) == 0);
+        if (has_pattr) {
+            pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+            pthread_attr_setstacksize(&pattr, 65536);
+        }
+        for (int i = 1; i < nw; i++) {
+            spawned[i] = (pthread_create(&threads[i], has_pattr ? &pattr : NULL, fixup_pool_worker, &pool) == 0);
+        }
+        if (has_pattr) pthread_attr_destroy(&pattr);
+        fixup_pool_worker(&pool);
+        for (int i = 1; i < nw; i++) {
+            if (spawned[i]) pthread_join(threads[i], NULL);
+        }
+    } else {
+        fixup_pool_worker(&pool);
+    }
+
+    if (imports_alloc) free(imports);
+    return pool.err ? -1 : 0;
 
 fail:
-    free(imports);
+    if (imports_alloc) free(imports);
     return -1;
 }
 
@@ -970,18 +1102,11 @@ static void *pctab_async_worker(void *arg) {
 }
 
 #ifdef GOAPE_USE_CAPE
-static struct goape_cape_state *g_cape_states = NULL;
-static size_t g_cape_states_bytes = 0;
+/* Static BSS: zero bytes on disk, zero mmap/munmap syscalls on startup! */
+static struct goape_cape_state g_cape_states[MAX_CAPE_WORKERS] __attribute__((aligned(64)));
 #endif
 
 static void release_cape_states(void) {
-#ifdef GOAPE_USE_CAPE
-    if (g_cape_states) {
-        munmap(g_cape_states, g_cape_states_bytes);
-        g_cape_states = NULL;
-        g_cape_states_bytes = 0;
-    }
-#endif
 }
 
 static void join_pctab_async(void) {
@@ -1043,10 +1168,8 @@ static void try_inpool_gopcln(struct cape_work_pool *pool, struct goape_cape_sta
             uint8_t *sc = (sc_len <= sizeof(*st)) ? (uint8_t *)st : (uint8_t *)malloc(sc_len);
             if (sc) {
                 goape_gopcln_decode_meta_at(pool->out_buf, pool->out_len, gidx, sc, sc_len);
-                __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
-                goape_gopcln_decode_pctab_at(pool->out_buf, pool->out_len, gidx, sc, sc_len);
                 if (sc != (uint8_t *)st) free(sc);
-                __atomic_store_n(&pool->pctab_done, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
             }
         } else {
             __atomic_store_n(&pool->meta_done, 1, __ATOMIC_RELEASE);
@@ -1215,13 +1338,6 @@ static int decompress_zstd_buf(
         int gpr = goape_grlc_probe(src, src_len, &gneed);
         if (gpr < 0) return -1;
         if (gpr > 0) {
-            if (!g_cape_states || g_cape_states_bytes < sizeof(struct goape_cape_state)) {
-                release_cape_states();
-                void *m = mmap(NULL, sizeof(struct goape_cape_state), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-                if (m == MAP_FAILED) return -1;
-                g_cape_states = (struct goape_cape_state *)m;
-                g_cape_states_bytes = sizeof(struct goape_cape_state);
-            }
             uint8_t *gsc = (uint8_t *)malloc(gneed);
             if (!gsc) return -1;
             int grc = goape_grlc_apply(&g_cape_states[0], &src, &src_len, (uint8_t *)(uintptr_t)dict, dict_len, gsc, gneed);
@@ -1234,18 +1350,6 @@ static int decompress_zstd_buf(
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
     size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
     if (data_off > src_len) return -1;
-    int want_workers = ((int)nf < MAX_CAPE_WORKERS) ? (int)nf : MAX_CAPE_WORKERS;
-    long ncpu_s = sysconf(_SC_NPROCESSORS_ONLN);
-    if (ncpu_s > 0 && want_workers > (int)ncpu_s) want_workers = (int)ncpu_s;
-    if (want_workers < 1) want_workers = 1;
-    size_t need = (size_t)want_workers * sizeof(struct goape_cape_state);
-    if (!g_cape_states || g_cape_states_bytes < need) {
-        release_cape_states();
-        void *m = mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (m == MAP_FAILED) return -1;
-        g_cape_states = (struct goape_cape_state *)m;
-        g_cape_states_bytes = need;
-    }
     struct goape_cape_state *cape_states = g_cape_states;
     int has_wave2 = 0;
     sp = data_off;
@@ -1558,7 +1662,7 @@ static uint8_t *decompress_zstd_rec(
                 uint8_t *sc = NULL;
                 int sc_alloc = 0;
 #ifdef GOAPE_USE_CAPE
-                if (sc_len > 0 && g_cape_states && g_cape_states_bytes >= sc_len) {
+                if (sc_len > 0 && sizeof(g_cape_states) >= sc_len) {
                     sc = (uint8_t *)g_cape_states;
                 }
 #endif
@@ -1610,6 +1714,25 @@ static uint8_t *decompress_zstd_entry(int sfd, uint64_t file_size, const struct 
     g_gopcln_filesz = 0;
     g_gopcln_pctab_done = 0;
     g_gopcln_meta_done = 0;
+    /* When standalone (e->dlen == 0), map ONLY the page-aligned payload slice
+     * instead of the entire multi-platform .com file (saves VM/TLB work on 20-75 MiB APEs). */
+    if (e->dlen == 0 && e->off <= file_size && e->len <= file_size - e->off) {
+        long ps = sysconf(_SC_PAGESIZE);
+        size_t psz = (ps > 0) ? (size_t)ps : 16384;
+        uint64_t map_off = e->off & ~(uint64_t)(psz - 1);
+        uint64_t delta = e->off - map_off;
+        size_t map_len = (size_t)(delta + e->len);
+        void *file_map = mmap(NULL, map_len, PROT_READ, MAP_PRIVATE, sfd, (off_t)map_off);
+        if (file_map == MAP_FAILED) return MAP_FAILED;
+        struct goape_entry el = *e;
+        el.off = delta;
+        uint8_t *out = decompress_zstd_rec((const uint8_t *)file_map, (uint64_t)map_len, &el, hdr, hdr_len, bcj_kind, 0);
+        if (!allow_async_pctab || out == MAP_FAILED) {
+            join_pctab_async();
+        }
+        munmap(file_map, map_len);
+        return out;
+    }
     void *file_map = mmap(NULL, (size_t)file_size, PROT_READ, MAP_PRIVATE, sfd, 0);
     if (file_map == MAP_FAILED) return MAP_FAILED;
     uint8_t *out = decompress_zstd_rec((const uint8_t *)file_map, file_size, e, hdr, hdr_len, bcj_kind, 0);
@@ -2060,6 +2183,7 @@ static int exec_macho_in_memory(
         }
     }
 
+    int text_prot_done = 0;
     if (has_dyld_info) {
         if (dyld_info.rebase_size > 0) {
             uint8_t *alloc_buf = NULL;
@@ -2083,9 +2207,33 @@ static int exec_macho_in_memory(
             if (rc != 0) goto fail_unmap;
         }
     } else if (has_chained_fixups && chained_fixups.datasize > 0) {
+        /* Flip __TEXT to RX early so parallel fixup workers also run sys_icache_invalidate
+         * in the same thread pool (zero extra pthread_create overhead). */
+        void *ic_addr = NULL;
+        size_t ic_len = 0;
+        if (text_seg_idx >= 0 && segs[text_seg_idx].mapped_size > 0 && !g_pctab_active) {
+            int tprot = 0;
+            if (segs[text_seg_idx].initprot & VM_PROT_READ)    tprot |= PROT_READ;
+            if (segs[text_seg_idx].initprot & VM_PROT_WRITE)   tprot |= PROT_WRITE;
+            if (segs[text_seg_idx].initprot & VM_PROT_EXECUTE) tprot |= PROT_EXEC;
+            if (segs[text_seg_idx].flags & SG_READ_ONLY)       tprot &= ~PROT_WRITE;
+            if ((tprot & PROT_EXEC) && !(tprot & PROT_WRITE)) {
+                if (mprotect((void *)segs[text_seg_idx].mapped_addr, segs[text_seg_idx].mapped_size, tprot) == 0) {
+                    text_prot_done = 1;
+                    if (segs[text_seg_idx].ic_end > segs[text_seg_idx].ic_start &&
+                        segs[text_seg_idx].ic_end <= segs[text_seg_idx].mapped_size) {
+                        ic_addr = (void *)(segs[text_seg_idx].mapped_addr + (size_t)segs[text_seg_idx].ic_start);
+                        ic_len = (size_t)(segs[text_seg_idx].ic_end - segs[text_seg_idx].ic_start);
+                    } else {
+                        ic_addr = (void *)segs[text_seg_idx].mapped_addr;
+                        ic_len = segs[text_seg_idx].mapped_size;
+                    }
+                }
+            }
+        }
         uint8_t *alloc_buf = NULL;
         const uint8_t *buf = locate_linkedit_slice(segs, nsegs, chained_fixups.dataoff, chained_fixups.datasize, src, &alloc_buf);
-        int rc = buf ? apply_chained_fixups(buf, chained_fixups.datasize, base_addr, span, slide, handles, ndylibs) : -1;
+        int rc = buf ? apply_chained_fixups(buf, chained_fixups.datasize, base_addr, span, slide, handles, ndylibs, ic_addr, ic_len) : -1;
         free(alloc_buf);
         if (rc != 0) goto fail_unmap;
     }
@@ -2125,20 +2273,28 @@ static int exec_macho_in_memory(
         }
     }
 
+    int deferred_pctab_seg = -1;
+    int deferred_pctab_prot = 0;
     for (int i = 0; i < nsegs; i++) {
         if (segs[i].is_pagezero || segs[i].mapped_size == 0) continue;
-        if (g_pctab_active) {
-            uint64_t seg_off = segs[i].vmaddr - min_vm;
-            if (!(seg_off + segs[i].mapped_size <= g_pctab_range_start ||
-                  seg_off >= g_pctab_range_end)) {
-                join_pctab_async();
-            }
-        }
+        if (text_prot_done && i == text_seg_idx) continue;
         int prot = 0;
         if (segs[i].initprot & VM_PROT_READ)    prot |= PROT_READ;
         if (segs[i].initprot & VM_PROT_WRITE)   prot |= PROT_WRITE;
         if (segs[i].initprot & VM_PROT_EXECUTE) prot |= PROT_EXEC;
         if (segs[i].flags & SG_READ_ONLY)       prot &= ~PROT_WRITE;
+        if (g_pctab_active) {
+            uint64_t seg_off = segs[i].vmaddr - min_vm;
+            if (!(seg_off + segs[i].mapped_size <= g_pctab_range_start ||
+                  seg_off >= g_pctab_range_end)) {
+                if (!(prot & PROT_EXEC)) {
+                    deferred_pctab_seg = i;
+                    deferred_pctab_prot = prot;
+                    continue;
+                }
+                join_pctab_async();
+            }
+        }
         if (mprotect((void *)segs[i].mapped_addr, segs[i].mapped_size, prot) != 0) {
             goto fail_unmap;
         }
@@ -2183,7 +2339,14 @@ static int exec_macho_in_memory(
     uintptr_t text_base = segs[text_seg_idx].mapped_addr;
 
     free(cmds);
+    cmds = NULL;
     join_pctab_async();
+    if (deferred_pctab_seg >= 0) {
+        if (mprotect((void *)segs[deferred_pctab_seg].mapped_addr,
+                     segs[deferred_pctab_seg].mapped_size, deferred_pctab_prot) != 0) {
+            goto fail_unmap;
+        }
+    }
     if (mem_to_unmap) munmap(mem_to_unmap, mem_to_unmap_len);
     if (sfd_to_close >= 0) close(sfd_to_close);
 

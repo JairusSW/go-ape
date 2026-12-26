@@ -2,6 +2,27 @@
 
 Notable user-facing changes to `go-ape` are recorded here.
 
+## [0.5.0] - 2026-12-25
+
+### Added
+
+- **`--low-memory` flag (`goape.WithLowMemory()`, `goape.PackLowMemory()`)**: Tightens compilation and compression memory (`160 MiB` Go memory limit, 1 target at a time, 2 CAPE frame workers, `-j 1`) for 2–4 GB VMs and tight CI containers.
+- **Interactive fast-loader prompt & Linux `binfmt_misc` tip**: `go-ape install` and `install.sh` now prompt to pre-warm the native fast-loader when run interactively (auto-enabling in non-interactive shells unless `--no-loader` / `GOAPE_NO_LOADER=1` is set) and print a `sudo go-ape install-binfmt` tip on Linux when an active Wine/WSL `MZ` handler is detected.
+
+### Performance
+
+- **CAPE beats `zstd` on startup across all workloads (both direct and via `/bin/sh`)**: Rebuilt all 21 native C loaders with optimized CAPE v4 decode + unfilter (`capedec.h`, `goape_hdr.h`), fused parallel `apply_chained_fixups` + `sys_icache_invalidate` and payload-slice `mmap` in `loader_darwin.c`, balanced `4`/`8`/`12`/`15`-frame layouts, and 1-wave `fastDecode` with deep DP search.
+- **~18× lower peak build/pack RAM (`6.3–7.5 GB` → `~360 MB`) while beating `v0.4.0` build times**: Shared immutable `capeDictIndex`, 1-slot `capeHeadPool`, `sync.Pool`-backed worker scratch, immediate `suffixIndex` release before CAPE frame compression, and `debug.SetMemoryLimit(290 MiB)` by default.
+
+### Changed
+
+- **Removed `--level` flag (always uses `best`)**: CAPE now always runs at maximum compression (`best`) out of the box with no `--level` flag needed; pass `--fast` for ~3× faster dev builds.
+- **Docs**: Aligned native installers (`install.sh` / `install.ps1`) and `go run ... install` as the recommended install methods (both set up `PATH` and pre-warm the fast-loader).
+
+### Fixed
+
+- **Wine escape on cold Linux hosts (e.g. `go install` or end-user machines without `go-ape` installed)**: `try_escape_wine` in `loader/loader_windows.c` now restores a standard Unix `PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`) when Wine overwrites `PATH` with Windows paths, fixing POSIX stub commands (`uname`/`dd`/`gzip`) when no pre-warmed fast-loader is present.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

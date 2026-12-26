@@ -802,8 +802,14 @@ func TestCapeCompressionLevelsAndDeterminism(t *testing.T) {
 	if lvl, err := ParseCompressionLevel("fast"); err != nil || lvl != 1 {
 		t.Fatalf("ParseCompressionLevel(fast) = %d, %v", lvl, err)
 	}
-	if lvl, err := ParseCompressionLevel("default"); err != nil || lvl != 2 {
+	if lvl, err := ParseCompressionLevel("balanced"); err != nil || lvl != 2 {
+		t.Fatalf("ParseCompressionLevel(balanced) = %d, %v", lvl, err)
+	}
+	if lvl, err := ParseCompressionLevel("default"); err != nil || lvl != 3 {
 		t.Fatalf("ParseCompressionLevel(default) = %d, %v", lvl, err)
+	}
+	if lvl, err := ParseCompressionLevel(""); err != nil || lvl != 3 {
+		t.Fatalf("ParseCompressionLevel(\"\") = %d, %v", lvl, err)
 	}
 	if lvl, err := ParseCompressionLevel("best"); err != nil || lvl != 3 {
 		t.Fatalf("ParseCompressionLevel(best) = %d, %v", lvl, err)

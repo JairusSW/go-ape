@@ -1084,30 +1084,31 @@ static inline void goape_gopcln_decode_pctab_at(uint8_t *b, size_t n, size_t idx
     __builtin_memcpy(tmp_pc, pc, pc_len);
     __builtin_memset(kind_at, 0, pc_len);
 
+    size_t kind_cnt[5] = {0, 0, 0, 0, 0};
+#define GOAPE_PCTAB_MARK(off_val, k_val) do { \
+        uint32_t _o = (off_val); \
+        if (_o > 0 && (size_t)_o < pc_len) { \
+            uint8_t _prev = kind_at[_o]; \
+            if (_prev == 0) { kind_at[_o] = (k_val); kind_cnt[k_val]++; } \
+            else if ((k_val) < _prev) { kind_at[_o] = (k_val); kind_cnt[_prev]--; kind_cnt[k_val]++; } \
+        } \
+    } while (0)
+
     for (uint64_t i = 0; i < nfunc; i++) {
         uint32_t f = goape_rd32_le(b + ftab_start + i * 8 + 4);
         uint64_t fo = ftab_start + (uint64_t)f;
         if (fo + 44u > (uint64_t)n) continue;
-        uint32_t o1 = goape_rd32_le(b + fo + 16);
-        uint32_t o2 = goape_rd32_le(b + fo + 20);
-        uint32_t o3 = goape_rd32_le(b + fo + 24);
-        if (o1 > 0 && (size_t)o1 < pc_len && (kind_at[o1] == 0 || 1u < kind_at[o1])) kind_at[o1] = 1u;
-        if (o2 > 0 && (size_t)o2 < pc_len && (kind_at[o2] == 0 || 2u < kind_at[o2])) kind_at[o2] = 2u;
-        if (o3 > 0 && (size_t)o3 < pc_len && (kind_at[o3] == 0 || 3u < kind_at[o3])) kind_at[o3] = 3u;
+        GOAPE_PCTAB_MARK(goape_rd32_le(b + fo + 16), 1u);
+        GOAPE_PCTAB_MARK(goape_rd32_le(b + fo + 20), 2u);
+        GOAPE_PCTAB_MARK(goape_rd32_le(b + fo + 24), 3u);
         uint32_t npc = goape_rd32_le(b + fo + 28);
         if (npc <= 16 && fo + 44u + (uint64_t)npc * 4u <= (uint64_t)n) {
             for (uint32_t k = 0; k < npc; k++) {
-                uint32_t o4 = goape_rd32_le(b + fo + 44u + (uint64_t)k * 4u);
-                if (o4 > 0 && (size_t)o4 < pc_len && (kind_at[o4] == 0 || 4u < kind_at[o4])) kind_at[o4] = 4u;
+                GOAPE_PCTAB_MARK(goape_rd32_le(b + fo + 44u + (uint64_t)k * 4u), 4u);
             }
         }
     }
-
-    size_t kind_cnt[5] = {0, 0, 0, 0, 0};
-    for (size_t i = 0; i < pc_len; i++) {
-        uint8_t k = kind_at[i];
-        if (k != 0) kind_cnt[k]++;
-    }
+#undef GOAPE_PCTAB_MARK
 
     size_t uv_pos[5] = {0, 0, 0, 0, 0};
     size_t pd_pos[5] = {0, 0, 0, 0, 0};
@@ -1115,66 +1116,198 @@ static inline void goape_gopcln_decode_pctab_at(uint8_t *b, size_t n, size_t idx
     size_t cur = 0;
     for (int k = 1; k <= 4; k++) {
         uv_pos[k] = cur;
-        for (size_t s = 0; s < kind_cnt[k]; s++) {
-            int first = 1;
-            while (cur < pc_len) {
-                uint64_t v = 0;
-                unsigned sh = 0;
-                while (cur < pc_len) {
-                    uint8_t x = tmp_pc[cur++];
-                    if (sh < 64) v |= (uint64_t)(x & 0x7Fu) << sh;
-                    if (x < 0x80u) break;
-                    sh += 7;
-                }
-                if (v == 0 && !first) break;
-                first = 0;
-                pd_cnt[k]++;
+        size_t pcnt = 0;
+        size_t rem = kind_cnt[k];
+        while (rem > 0 && cur < pc_len) {
+            /* First uv in a stream is never a terminator, even if 0. */
+            uint8_t x = tmp_pc[cur++];
+            if (__builtin_expect(x >= 0x80u, 0)) {
+                while (cur < pc_len && tmp_pc[cur++] >= 0x80u) {}
             }
+            pcnt++;
+            /* Subsequent uvs: 0 terminates the stream. SWAR + ctzll skips all leading 1-byte non-zero uvs! */
+            while (cur < pc_len) {
+                if (__builtin_expect(cur + 8u <= pc_len, 1)) {
+                    uint64_t w;
+                    __builtin_memcpy(&w, tmp_pc + cur, 8);
+                    uint64_t bad = (w & 0x8080808080808080ULL) |
+                                   ((w - 0x0101010101010101ULL) & ~w & 0x8080808080808080ULL);
+                    if (bad == 0) {
+                        cur += 8u;
+                        pcnt += 8u;
+                        continue;
+                    }
+                    unsigned ng = (unsigned)__builtin_ctzll(bad) >> 3;
+                    cur += ng;
+                    pcnt += ng;
+                }
+                uint8_t y = tmp_pc[cur++];
+                if (__builtin_expect(y == 0, 1)) break;
+                if (__builtin_expect(y < 0x80u, 1)) {
+                    pcnt++;
+                } else {
+                    uint64_t v = (uint64_t)(y & 0x7Fu);
+                    unsigned sh = 7;
+                    while (cur < pc_len) {
+                        uint8_t z = tmp_pc[cur++];
+                        if (sh < 64) v |= (uint64_t)(z & 0x7Fu) << sh;
+                        if (z < 0x80u) break;
+                        sh += 7;
+                    }
+                    if (v == 0) break;
+                    pcnt++;
+                }
+            }
+            rem--;
         }
+        pd_cnt[k] = pcnt;
     }
     for (int k = 1; k <= 4; k++) {
         pd_pos[k] = cur;
-        for (size_t p = 0; p < pd_cnt[k]; p++) {
-            while (cur < pc_len) {
-                uint8_t x = tmp_pc[cur++];
-                if (x < 0x80u) break;
-            }
+        size_t rem = pd_cnt[k];
+        while (rem >= 8u && cur + 8u <= pc_len) {
+            uint64_t w;
+            __builtin_memcpy(&w, tmp_pc + cur, 8);
+            size_t c = (size_t)__builtin_popcountll((~w) & 0x8080808080808080ULL);
+            rem -= c;
+            cur += 8u;
+        }
+        while (rem > 0 && cur < pc_len) {
+            if (tmp_pc[cur++] < 0x80u) rem--;
         }
     }
     size_t unref_pos = cur;
 
-    for (size_t off = 0; off < pc_len; off++) {
-        uint8_t k = kind_at[off] & 0x7Fu;
-        if (k == 0) continue;
+    /* Unified NEON/SSE2/SWAR fast path: track covered high-water mark `prev_end`
+     * so any unreferenced gap bytes [prev_end, off) (including pctab[0]) are copied
+     * from tmp_pc[unref_pos..] without writing kind_at[] or needing a scalar fallback! */
+    size_t prev_end = 0;
+    size_t off = 0;
+    while (off < pc_len) {
+        if (off + 8u <= pc_len) {
+            uint64_t kw;
+            __builtin_memcpy(&kw, kind_at + off, 8);
+            if (kw == 0) { off += 8u; continue; }
+        }
+        uint8_t k = kind_at[off];
+        if (k == 0) { off++; continue; }
+        if (off > prev_end && unref_pos < pc_len) {
+            size_t gap = off - prev_end;
+            if (gap > pc_len - unref_pos) gap = pc_len - unref_pos;
+            __builtin_memcpy(pc + prev_end, tmp_pc + unref_pos, gap);
+            unref_pos += gap;
+        }
         size_t oi = off;
-        int first = 1;
-        while (oi < pc_len) {
-            uint64_t v = 0;
-            unsigned sh = 0;
-            while (uv_pos[k] < pc_len && oi < pc_len) {
-                uint8_t x = tmp_pc[uv_pos[k]++];
-                pc[oi] = x;
-                kind_at[oi] |= 0x80u;
-                oi++;
-                if (sh < 64) v |= (uint64_t)(x & 0x7Fu) << sh;
-                if (x < 0x80u) break;
-                sh += 7;
+        size_t up = uv_pos[k];
+        size_t dp = pd_pos[k];
+        /* First (uv, pd) pair */
+        if (up < pc_len && oi < pc_len) {
+            uint8_t x = tmp_pc[up++];
+            pc[oi++] = x;
+            if (__builtin_expect(x >= 0x80u, 0)) {
+                while (up < pc_len && oi < pc_len) {
+                    uint8_t z = tmp_pc[up++];
+                    pc[oi++] = z;
+                    if (z < 0x80u) break;
+                }
             }
-            if (v == 0 && !first) break;
-            first = 0;
-            while (pd_pos[k] < pc_len && oi < pc_len) {
-                uint8_t x = tmp_pc[pd_pos[k]++];
-                pc[oi] = x;
-                kind_at[oi] |= 0x80u;
-                oi++;
-                if (x < 0x80u) break;
+            if (dp < pc_len && oi < pc_len) {
+                uint8_t y = tmp_pc[dp++];
+                pc[oi++] = y;
+                if (__builtin_expect(y >= 0x80u, 0)) {
+                    while (dp < pc_len && oi < pc_len) {
+                        uint8_t z = tmp_pc[dp++];
+                        pc[oi++] = z;
+                        if (z < 0x80u) break;
+                    }
+                }
             }
         }
+        /* Subsequent pairs: NEON/SSE2/SWAR 8-pair wild-zip + ctzll! */
+        while (oi < pc_len && up < pc_len) {
+#if defined(GOAPE_SIMD_NEON)
+            if (__builtin_expect(up + 8u <= pc_len && dp + 8u <= pc_len && oi + 16u <= pc_len, 1)) {
+                uint64_t wu, wd;
+                __builtin_memcpy(&wu, tmp_pc + up, 8);
+                __builtin_memcpy(&wd, tmp_pc + dp, 8);
+                uint64_t bad = (wu & 0x8080808080808080ULL) |
+                               ((wu - 0x0101010101010101ULL) & ~wu & 0x8080808080808080ULL) |
+                               (wd & 0x8080808080808080ULL);
+                uint8x8x2_t z = vzip_u8(vreinterpret_u8_u64(vdup_n_u64(wu)),
+                                        vreinterpret_u8_u64(vdup_n_u64(wd)));
+                vst1q_u8(pc + oi, vcombine_u8(z.val[0], z.val[1]));
+                if (bad == 0) {
+                    up += 8u; dp += 8u; oi += 16u;
+                    continue;
+                }
+                unsigned ng = (unsigned)__builtin_ctzll(bad) >> 3;
+                up += ng; dp += ng; oi += (size_t)ng * 2u;
+            }
+#elif defined(GOAPE_SIMD_SSE2)
+            if (__builtin_expect(up + 8u <= pc_len && dp + 8u <= pc_len && oi + 16u <= pc_len, 1)) {
+                uint64_t wu, wd;
+                __builtin_memcpy(&wu, tmp_pc + up, 8);
+                __builtin_memcpy(&wd, tmp_pc + dp, 8);
+                uint64_t bad = (wu & 0x8080808080808080ULL) |
+                               ((wu - 0x0101010101010101ULL) & ~wu & 0x8080808080808080ULL) |
+                               (wd & 0x8080808080808080ULL);
+                __m128i vu = _mm_cvtsi64_si128((long long)wu);
+                __m128i vd = _mm_cvtsi64_si128((long long)wd);
+                _mm_storeu_si128((__m128i *)(pc + oi), _mm_unpacklo_epi8(vu, vd));
+                if (bad == 0) {
+                    up += 8u; dp += 8u; oi += 16u;
+                    continue;
+                }
+                unsigned ng = (unsigned)__builtin_ctzll(bad) >> 3;
+                up += ng; dp += ng; oi += (size_t)ng * 2u;
+            }
+#endif
+            uint8_t x = tmp_pc[up++];
+            if (__builtin_expect(x == 0, 1)) {
+                pc[oi++] = 0;
+                break;
+            }
+            if (__builtin_expect(x < 0x80u, 1)) {
+                pc[oi++] = x;
+                if (__builtin_expect(dp < pc_len && oi < pc_len, 1)) {
+                    uint8_t y = tmp_pc[dp++];
+                    pc[oi++] = y;
+                    if (__builtin_expect(y >= 0x80u, 0)) {
+                        while (dp < pc_len && oi < pc_len) {
+                            uint8_t z = tmp_pc[dp++];
+                            pc[oi++] = z;
+                            if (z < 0x80u) break;
+                        }
+                    }
+                }
+            } else {
+                pc[oi++] = x;
+                uint64_t v = (uint64_t)(x & 0x7Fu);
+                unsigned sh = 7;
+                while (up < pc_len && oi < pc_len) {
+                    uint8_t z = tmp_pc[up++];
+                    pc[oi++] = z;
+                    if (sh < 64) v |= (uint64_t)(z & 0x7Fu) << sh;
+                    if (z < 0x80u) break;
+                    sh += 7;
+                }
+                if (v == 0) break;
+                while (dp < pc_len && oi < pc_len) {
+                    uint8_t z = tmp_pc[dp++];
+                    pc[oi++] = z;
+                    if (z < 0x80u) break;
+                }
+            }
+        }
+        uv_pos[k] = up;
+        pd_pos[k] = dp;
+        if (oi > prev_end) prev_end = oi;
+        off++;
     }
-    for (size_t i = 0; i < pc_len; i++) {
-        if ((kind_at[i] & 0x80u) == 0 && unref_pos < pc_len) {
-            pc[i] = tmp_pc[unref_pos++];
-        }
+    if (prev_end < pc_len && unref_pos < pc_len) {
+        size_t gap = pc_len - prev_end;
+        if (gap > pc_len - unref_pos) gap = pc_len - unref_pos;
+        __builtin_memcpy(pc + prev_end, tmp_pc + unref_pos, gap);
     }
 }
 

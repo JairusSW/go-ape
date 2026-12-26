@@ -10,6 +10,7 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -44,12 +45,13 @@ func runInstall(args []string) error {
 	var (
 		installDir string
 		noPath     bool
+		noLoader   bool
 	)
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
-			_, _ = io.WriteString(os.Stdout, `Usage: go-ape install [--dir <path>] [--no-path]
+			_, _ = io.WriteString(os.Stdout, `Usage: go-ape install [--dir <path>] [--no-path] [--no-loader]
 
 Installs go-ape into ~/.go-ape/bin (or %USERPROFILE%\.go-ape\bin on Windows),
 adds it to your shell PATH, and pre-warms the native fast-loader.
@@ -70,6 +72,8 @@ Works directly via go run:
 			installDir = strings.TrimPrefix(arg, "--install-dir=")
 		case arg == "--no-path":
 			noPath = true
+		case arg == "--no-loader":
+			noLoader = true
 		default:
 			return fmt.Errorf("unknown install flag %q", arg)
 		}
@@ -112,8 +116,23 @@ Works directly via go run:
 		}
 	}
 
-	// Best-effort fast-loader pre-warm on supported hosts.
-	_, _ = ape.InstallHostLoader("")
+	// Pre-warm native fast-loader on supported Unix hosts (prompt when interactive).
+	if !noLoader && os.Getenv("GOAPE_NO_LOADER") != "1" && runtime.GOOS != "windows" {
+		wantLoader := true
+		if isTTY(os.Stdin) {
+			fmt.Print("go-ape: pre-warm native fast-loader for faster startup? [Y/n] ")
+			line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			ans := strings.ToLower(strings.TrimSpace(line))
+			if ans == "n" || ans == "no" {
+				wantLoader = false
+			}
+		}
+		if wantLoader {
+			if p, lerr := ape.InstallHostLoader(""); lerr == nil && p != "" {
+				fmt.Printf("go-ape: pre-warmed native fast-loader -> %s\n", p)
+			}
+		}
+	}
 
 	var pathNote string
 	if !noPath && os.Getenv("GOAPE_NO_PATH") != "1" {
@@ -128,6 +147,9 @@ Works directly via go run:
 	fmt.Printf("go-ape: installed go-ape %s -> %s\n", goapeVersion(), dest)
 	if pathNote != "" {
 		fmt.Printf("go-ape: %s\n", pathNote)
+	}
+	if handler, ok := ape.DetectLinuxBinfmtMZConflict(); ok {
+		fmt.Printf("go-ape: tip: Linux binfmt_misc handler %q intercepts MZ headers (Wine/WSL); run `sudo go-ape install-binfmt` once for 0ms native execution without Wine handoff\n", handler)
 	}
 	return nil
 }

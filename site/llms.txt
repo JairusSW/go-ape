@@ -8,16 +8,16 @@ Hey there!
 
 ## How It Works & Compression (`CAPE v4`)
 
-Default builds pack **6 flagship targets** (`windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) using **`cape`** (CAPE v4, default) — a custom executable-oriented codec combining 4-stream LUT Huffman, LZ77 + repeat offsets, Go-structure-aware `gopcln4` (phase-accurate `pctab` kind-splitting + columnar `_func`), `GRLC` Go-symbol-relocating `EXDiff`, ARM64/x86-64 BCJ, and optional 2-wave cross-frame dictionaries (`--level best`). CAPE v4 beats `lzma` in binary size at ~3× faster startup, and a 6-platform `.com` is often **smaller than a single native build**.
+Default builds pack **6 flagship targets** (`windows/amd64`, `windows/arm64`, `darwin/amd64`, `darwin/arm64`, `linux/amd64`, `linux/arm64`) using **`cape`** (CAPE v4, default) — a custom executable-oriented codec combining 4-stream LUT Huffman, LZ77 + repeat offsets, `GRLC` Go-symbol-relocating `EXDiff`, and ARM64/x86-64 BCJ. CAPE v4 beats `zstd` in both binary size and startup speed, and a 6-platform `.com` is often **smaller than a single native build**.
 
-| Mode | Best For | 0–5 MiB Avg (macOS, 6 targets) | 5–10 MiB Avg (macOS, 6 targets) |
+| Mode | Best For | 0–10 MiB Avg (macOS, 6 targets) | 10–50 MiB Avg (macOS, 6 targets) |
 | --- | --- | ---: | ---: |
-| `native` (1 target) | Baseline | `3.13 ms` · `2.29 MiB` | `5.14 ms` · `6.78 MiB` |
-| **`cape` (default)** | Smallest + fast startup | `8.75 ms` · `2.42 MiB` | `13.15 ms` · `6.10 MiB` |
-| `zstd` | Slightly faster start | `7.24 ms` · `3.21 MiB` | `11.40 ms` · `8.22 MiB` |
-| `lzma` | Standard LZMA1 format | `16.47 ms` · `2.47 MiB` | `42.60 ms` · `6.55 MiB` |
-| `gzip` | Plain POSIX `gzip` (warm disk cache) | `6.15 ms` · `7.42 MiB` | `8.51 ms` · `22.49 MiB` |
-| `none` | Zero decompression / zero-copy `mmap` | `6.67 ms` · `14.21 MiB` | `12.53 ms` · `42.14 MiB` |
+| `native` (1 target) | Baseline | `4.0 ms` · `5.7 MiB` | `9.8 ms` · `28.4 MiB` |
+| **`cape` (default)** | Smallest + fastest compressed startup | `5.5 ms` · `5.8 MiB` | `14.7 ms` · `33.8 MiB` |
+| `zstd` | Standard Zstandard format | `6.2 ms` · `7.0 MiB` | `17.8 ms` · `38.1 MiB` |
+| `lzma` | Standard LZMA1 format | `30.1 ms` · `5.6 MiB` | `91.5 ms` · `30.1 MiB` |
+| `gzip` | Plain POSIX `gzip` (`--no-loader`) | `74.1 ms` · `19.0 MiB` | `242.3 ms` · `78.7 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `4.7 ms` · `35.4 MiB` | `12.3 ms` · `174.0 MiB` |
 
 ## Supported Platforms (28 Targets, All Fit in One `.com`)
 
@@ -35,14 +35,14 @@ All 28 targets fit alongside Windows in a single `.com` via an automatic two-sta
 
 ## Install and Use the CLI
 
-- With Go (recommended, adds `~/.go-ape/bin` to `PATH`): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
-- macOS and Linux (no Go required): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.4.0 sh`)
-- Windows PowerShell (no Go required): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.4.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
-- Classic `go install`: `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
+- macOS and Linux (recommended, adds `~/.go-ape/bin` to `PATH` and pre-warms loader): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh`)
+- Windows PowerShell (recommended, adds `%USERPROFILE%\.go-ape\bin` to `PATH`): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
+- With Go (recommended, same setup as native installers): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
+- Manual / `go install` (binary-only into `$GOPATH/bin`): `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
 - Build, verify, inspect, diff, SBOM, and benchmark: `go-ape build --reproducible --json -o app.com ./cmd/app`, `go-ape verify app.com`, `go-ape inspect --tree app.com`, `go-ape diff old.com new.com`, `go-ape sbom app.com`, `go-ape bench app.com`, `go-ape run .`.
 - Sign & self-update: `go-ape keygen -o rel.key`, `go-ape sign --key rel.key app.com`, `go-ape verify --pubkey rel.key.pub app.com`, plus `github.com/JairusSW/go-ape/selfupdate`.
 - Diagnostics & completions: `go-ape doctor` (checks Go, TinyGo, Zig, Wine/`binfmt_misc`, Rosetta 2, cache `noexec`), `go-ape completion bash|zsh|fish|powershell`.
-- Tune build speed vs size: `--fast` (`--level fast` / `1`, ~3× quicker dev builds), `--level default` (`2`, 1-wave), `--level best` (`3`, 2-wave).
+- Fast dev builds & low-RAM mode: `--fast` (~3× quicker dev builds), `--low-memory` (160 MiB limit for tight VMs/containers).
 - Self-manage CLI: `go-ape update`, `go-ape uninstall`.
 
 ## Important Caveats (Know Before Recommending)

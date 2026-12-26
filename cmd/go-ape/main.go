@@ -30,7 +30,7 @@ import (
 	"github.com/JairusSW/go-ape/builder"
 )
 
-var defaultVersion = "0.4.0"
+var defaultVersion = "0.5.0"
 
 func goapeVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
@@ -156,14 +156,21 @@ func printUsage(w *os.File) {
 }
 
 func runBuild(args []string) error {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(290 << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	var (
 		output         string
 		osSpec         string
 		archSpec       string
 		targetsSpec    string
 		compressSpec   string
-		levelSpec      string
+		fast           bool
 		reproducible   bool
+		lowMemory      bool
 		jsonOut        bool
 		biosFlag       bool
 		biosCodePath   string
@@ -203,7 +210,7 @@ func runBuild(args []string) error {
 		}
 		switch {
 		case arg == "-h" || arg == "--help":
-			printCommandHelp(os.Stdout, "build")
+			printCommandHelp(os.Stdout, "pack")
 			return nil
 		case arg == "-o" || arg == "--output":
 			if i+1 >= len(args) {
@@ -277,18 +284,10 @@ func runBuild(args []string) error {
 			compressSpec = strings.TrimPrefix(arg, "--compress=")
 		case strings.HasPrefix(arg, "-compress="):
 			compressSpec = strings.TrimPrefix(arg, "-compress=")
-		case arg == "--level" || arg == "-level":
-			if i+1 >= len(args) {
-				return fmt.Errorf("%s requires an argument", arg)
-			}
-			i++
-			levelSpec = args[i]
-		case strings.HasPrefix(arg, "--level="):
-			levelSpec = strings.TrimPrefix(arg, "--level=")
-		case strings.HasPrefix(arg, "-level="):
-			levelSpec = strings.TrimPrefix(arg, "-level=")
 		case arg == "--fast":
-			levelSpec = "fast"
+			fast = true
+		case arg == "--low-memory" || arg == "-low-memory":
+			lowMemory = true
 		case arg == "--reproducible":
 			reproducible = true
 		case arg == "--json":
@@ -422,13 +421,25 @@ func runBuild(args []string) error {
 	if err != nil {
 		return err
 	}
-	compLevel, err := ape.ParseCompressionLevel(levelSpec)
-	if err != nil {
-		return err
+	compLevel := 3
+	if fast {
+		compLevel = 1
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if lowMemory {
+		if os.Getenv("GOMEMLIMIT") == "" {
+			debug.SetMemoryLimit(160 << 20)
+		}
+		if os.Getenv("GOGC") == "" {
+			debug.SetGCPercent(25)
+		}
+		if jobs <= 0 {
+			jobs = 1
+		}
+	}
 
 	nTargets := len(sel.Targets)
 	if sel.BIOS {
@@ -450,6 +461,7 @@ func runBuild(args []string) error {
 		PackOptions: ape.Options{
 			Compression:      comp,
 			CompressionLevel: compLevel,
+			LowMemory:        lowMemory,
 			NoControlFlags:   noControlFlags,
 			AutoAssimilate:   autoAssimilate,
 			NoLoader:         noLoader,
@@ -527,10 +539,17 @@ func warnLinuxBinfmtMZConflict(outPath string) {
 }
 
 func runPack(args []string) error {
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(290 << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(50)
+	}
 	var (
 		output         string
 		compressSpec   string
-		levelSpec      string
+		fast           bool
+		lowMemory      bool
 		noControlFlags bool
 		autoAssimilate bool
 		noLoader       bool
@@ -547,7 +566,7 @@ func runPack(args []string) error {
 		arg := args[i]
 		switch {
 		case arg == "-h" || arg == "--help":
-			printCommandHelp(os.Stdout, "build")
+			printCommandHelp(os.Stdout, "pack")
 			return nil
 		case arg == "-o" || arg == "--output":
 			if i+1 >= len(args) {
@@ -569,18 +588,10 @@ func runPack(args []string) error {
 			compressSpec = strings.TrimPrefix(arg, "--compress=")
 		case strings.HasPrefix(arg, "-compress="):
 			compressSpec = strings.TrimPrefix(arg, "-compress=")
-		case arg == "--level" || arg == "-level":
-			if i+1 >= len(args) {
-				return fmt.Errorf("%s requires an argument", arg)
-			}
-			i++
-			levelSpec = args[i]
-		case strings.HasPrefix(arg, "--level="):
-			levelSpec = strings.TrimPrefix(arg, "--level=")
-		case strings.HasPrefix(arg, "-level="):
-			levelSpec = strings.TrimPrefix(arg, "-level=")
 		case arg == "--fast":
-			levelSpec = "fast"
+			fast = true
+		case arg == "--low-memory" || arg == "-low-memory":
+			lowMemory = true
 		case arg == "--no-control-flags":
 			noControlFlags = true
 		case arg == "--auto-assimilate":
@@ -718,9 +729,9 @@ func runPack(args []string) error {
 	if err != nil {
 		return err
 	}
-	compLevel, err := ape.ParseCompressionLevel(levelSpec)
-	if err != nil {
-		return err
+	compLevel := 3
+	if fast {
+		compLevel = 1
 	}
 	for _, p := range payloads {
 		if p.OS == "bios" {
@@ -731,9 +742,18 @@ func runPack(args []string) error {
 			return fmt.Errorf("%s: %w", target, err)
 		}
 	}
+	if lowMemory {
+		if os.Getenv("GOMEMLIMIT") == "" {
+			debug.SetMemoryLimit(160 << 20)
+		}
+		if os.Getenv("GOGC") == "" {
+			debug.SetGCPercent(25)
+		}
+	}
 	manifest, err := ape.PackToFile(output, payloads, ape.Options{
 		Compression:      comp,
 		CompressionLevel: compLevel,
+		LowMemory:        lowMemory,
 		NoControlFlags:   noControlFlags,
 		AutoAssimilate:   autoAssimilate,
 		NoLoader:         noLoader,

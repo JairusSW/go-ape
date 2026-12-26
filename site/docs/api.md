@@ -30,20 +30,20 @@ go get github.com/JairusSW/go-ape
 
 - `WithDir(dir string)`
 - `WithOS(spec string)` / `WithArch(spec string)` / `WithTargets(spec string)` / `WithTargetList(targets ...Target)`
-- `WithCompression(comp Compression)` / `WithCompressionLevel(level int)` (`1`=fast, `2`=default 1-wave, `3`=best 2-wave)
+- `WithCompression(comp Compression)` / `WithCompressionLevel(level int)` (`1`=fast, `2`=balanced 1-wave, `3`=best 2-wave default)
 - `WithReproducible()`
 - `WithCGO()` (enables `CGO_ENABLED=1` and automatic `zig cc` for Linux/Windows cross-targets)
 - `WithAsset(zipPath string, data []byte)` / `WithAssetFile(zipPath, diskPath string)` / `WithAssetDir(zipPrefix, dirPath string)`
 - `WithMetadata(key, value string)`
 - `WithTinyGo()` / `WithGoFlags(flags ...string)` / `WithEnv(env ...string)`
-- `WithFastWindows()` / `WithNoWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
+- `WithFastWindows()` / `WithLowMemory()` / `WithNoWineEscape()` / `WithAutoAssimilate()` / `WithNoLoader()` / `WithNoControlFlags()` / `WithKeepSymbols()`
 - `WithBIOS()` / `WithBIOSMessage(msg string)` / `WithBIOSCode(code []byte)`
 - `WithConcurrency(n int)` / `WithVerbose(w io.Writer)`
 
 ### `PackOption` Constructors
 
 - `PackCompression(comp Compression)` / `PackAsset(zipPath string, data []byte)` / `PackMetadata(key, value string)`
-- `PackFastWindows()` / `PackNoWineEscape()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
+- `PackFastWindows()` / `PackLowMemory()` / `PackNoWineEscape()` / `PackAutoAssimilate()` / `PackNoLoader()` / `PackNoControlFlags()`
 - `PackBIOS()` / `PackBIOSMessage(msg string)` / `PackBIOSCode(code []byte)`
 
 ## Example
