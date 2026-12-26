@@ -135,7 +135,7 @@ func main() { fmt.Println("pe-ok") }
 		{OS: "windows", Arch: "amd64", Data: winBytes},
 		{OS: "linux", Arch: "amd64", Data: []byte("\x7fELF-linux")},
 		{OS: "darwin", Arch: "arm64", Data: []byte("\xcf\xfa\xed\xfe-darwin")},
-	}, Options{})
+	}, Options{CompressionLevel: 1})
 	if err != nil {
 		t.Fatalf("PackToFile with real Windows PE: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestPackWithBIOSMBRAndAllSevenOSes(t *testing.T) {
 		{OS: "netbsd", Arch: "amd64", Data: []byte("\x7fELF-netbsd-amd64")},
 		{OS: "netbsd", Arch: "arm64", Data: []byte("\x7fELF-netbsd-arm64")},
 	}
-	manifest, err := PackToFile(outPath, payloads, Options{BIOS: true})
+	manifest, err := PackToFile(outPath, payloads, Options{BIOS: true, CompressionLevel: 1})
 	if err != nil {
 		t.Fatalf("PackToFile all 7 OSes + BIOS: %v", err)
 	}
@@ -470,7 +470,7 @@ func main() { fmt.Println("auto-ok:" + strings.Join(os.Args[1:], ",")) }
 		{OS: "netbsd", Arch: "amd64", Data: []byte("\x7fELF-netbsd-amd64")},
 		{OS: "netbsd", Arch: "arm64", Data: []byte("\x7fELF-netbsd-arm64")},
 	}
-	m, err := PackToFile(budgetPath, budgetPayloads, Options{BIOS: true, AutoAssimilate: true,
+	m, err := PackToFile(budgetPath, budgetPayloads, Options{BIOS: true, AutoAssimilate: true, CompressionLevel: 1,
 		ExtraAssets: []Asset{{Path: "asset.txt", Data: []byte("keep")}},
 	})
 	if err != nil {
@@ -513,7 +513,7 @@ func main() { fmt.Println("auto-ok:" + strings.Join(os.Args[1:], ",")) }
 			_, err := PackToFile(appPath, []Payload{
 				{OS: "windows", Arch: "amd64", Data: winBytes},
 				{OS: runtime.GOOS, Arch: runtime.GOARCH, Data: hostBytes},
-			}, Options{Compression: comp, AutoAssimilate: true})
+			}, Options{Compression: comp, CompressionLevel: 1, AutoAssimilate: true})
 			if err != nil {
 				t.Fatalf("PackToFile(%s): %v", comp, err)
 			}
@@ -715,7 +715,7 @@ func TestPackWindowsARM64NativeLoader(t *testing.T) {
 			manifest, err := PackToFile(outPath, []Payload{
 				{OS: "windows", Arch: "arm64", Data: winBytes},
 				{OS: "linux", Arch: "arm64", Data: []byte("\x7fELF-fake-linux-arm64")},
-			}, Options{Compression: comp})
+			}, Options{Compression: comp, CompressionLevel: 1})
 			if err != nil {
 				t.Fatalf("PackToFile: %v", err)
 			}
