@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/JairusSW/go-ape/actions/workflows/ci.yml"><img src="https://github.com/JairusSW/go-ape/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-%3E%3D1.22-00ADD8.svg" alt="Go >= 1.22"></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-%3E%3D1.18-00ADD8.svg" alt="Go >= 1.18"></a>
   <a href="https://github.com/JairusSW/go-ape/releases"><img src="https://img.shields.io/github/v/release/JairusSW/go-ape?include_prereleases&label=release" alt="Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/JairusSW/go-ape" alt="License"></a>
 </p>
@@ -138,7 +138,7 @@ Every `go-ape` binary (`go-ape-v1`) is a quad-polyglot modeled on [Cosmopolitan 
 
 1. **Native Windows PE32+ (`0x00`..`peSize`)**: Valid `MZ` DOS header (`MZqHpF='`) with relocated `PE\0\0` headers. By default, a freestanding PE64 loader (`~18 KiB` CAPE, `~9–14 KiB` LZMA, or `~36–37 KiB` Zstd; native for both `amd64` and `arm64`) decompresses and maps the Windows payload directly into RAM with 0 bytes written to disk; pass `--fast-windows` to embed the Windows PE uncompressed at offset `0` for `0.00 ms` native kernel startup.
 2. **Optional 16-bit x86 BIOS MBR (`0x00`..`0x1FF`, `0x55AA`)**: Enabled with `--bios` or `--os ...,bios`.
-3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-4a` (default CAPE v4 / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
+3. **In-memory native loaders (`macOS`, `Linux`, `FreeBSD`)**: Bootstrapped once per host into `~/.cache/go-ape/.go-ape-ldr-4b` (default CAPE v4 / uncompressed), `.go-ape-ldr-2z` (`--compress zstd`), or `.go-ape-ldr-2l` (`--compress lzma`):
    - **macOS (`arm64` & `amd64`)**: In-memory Mach-O loader (`MAP_ANONYMOUS`, `LC_DYLD_INFO_ONLY` & `LC_DYLD_CHAINED_FIXUPS`, TinyGo `__thread_vars` TLV, W^X `mprotect`, `sys_icache_invalidate`) with zero payload disk writes.
    - **Linux & FreeBSD (`amd64` & `arm64`)**: Zero-libc freestanding static ELF64 loader linked at `0x70000000` with zero-copy `mmap` (`--compress none`), parallel in-memory CAPE/LZMA1/Zstd + EXDiff + BCJ decode, in-place `auxv` patching, `memfd_create`/`execveat` fallback for PIE/dynamic ELFs, and Linux `binfmt_misc` support.
    - **OpenBSD, NetBSD, `riscv64`, `386`, `arm`, `ppc64le`, `ppc64`, `s390x`, `loong64`, `--no-loader`**: Portable 4 KiB-aligned POSIX `dd | gzip -dc` fallback.
@@ -162,20 +162,20 @@ Averaged across real-world 6-platform Go OSS APEs (`windows/{amd64,arm64}`, `dar
 
 #### Startup time & 6-platform APE size (real Go OSS averages)
 
-| Bucket | Mode | Cold (with loader) | Cold (no loader · default) | Avg Size |
-| --- | --- | ---: | ---: | ---: |
-| **0–10 MiB** | `native` (`darwin/arm64`) | `4.0 ms` | `3.9 ms` | `5.7 MiB` |
-| **0–10 MiB** | **`cape` (6 targets, default)** | **`5.5 ms`** | **`42.3 ms`** | **`5.8 MiB`** |
-| **0–10 MiB** | `zstd` (6 targets) | `6.2 ms` | `47.8 ms` | `7.0 MiB` |
-| **0–10 MiB** | `lzma` (6 targets) | `30.1 ms` | `70.3 ms` | `5.6 MiB` |
-| **0–10 MiB** | `gzip` (6 targets) | `74.1 ms` | `74.1 ms` | `19.0 MiB` |
-| **0–10 MiB** | `none` / uncompressed (6 targets) | `4.7 ms` | `41.3 ms` | `35.4 MiB` |
-| **10–50 MiB** | `native` (`darwin/arm64`) | `9.8 ms` | `10.4 ms` | `28.4 MiB` |
-| **10–50 MiB** | **`cape` (6 targets, default)** | **`14.7 ms`** | **`42.8 ms`** | **`33.8 MiB`** |
-| **10–50 MiB** | `zstd` (6 targets) | `17.8 ms` | `56.2 ms` | `38.1 MiB` |
-| **10–50 MiB** | `lzma` (6 targets) | `91.5 ms` | `128.4 ms` | `30.1 MiB` |
-| **10–50 MiB** | `gzip` (6 targets) | `242.3 ms` | `242.3 ms` | `78.7 MiB` |
-| **10–50 MiB** | `none` / uncompressed (6 targets) | `12.3 ms` | `47.2 ms` | `174.0 MiB` |
+| Bucket | Mode | Startup (with loader) | Avg Size |
+| --- | --- | ---: | ---: |
+| **0–10 MiB** | `native` (`darwin/arm64`) | `3.8 ms` | `5.7 MiB` |
+| **0–10 MiB** | **`cape` (6 targets, default)** | **`5.7 ms`** | **`5.8 MiB`** |
+| **0–10 MiB** | `zstd` (6 targets) | `6.3 ms` | `7.0 MiB` |
+| **0–10 MiB** | `lzma` (6 targets) | `30.9 ms` | `5.6 MiB` |
+| **0–10 MiB** | `gzip` (6 targets) | `111.6 ms` | `19.0 MiB` |
+| **0–10 MiB** | `none` / uncompressed (6 targets) | `4.7 ms` | `35.4 MiB` |
+| **10–50 MiB** | `native` (`darwin/arm64`) | `10.0 ms` | `28.4 MiB` |
+| **10–50 MiB** | **`cape` (6 targets, default)** | **`13.4 ms`** | **`33.8 MiB`** |
+| **10–50 MiB** | `zstd` (6 targets) | `17.0 ms` | `38.1 MiB` |
+| **10–50 MiB** | `lzma` (6 targets) | `95.7 ms` | `30.1 MiB` |
+| **10–50 MiB** | `gzip` (6 targets) | `260.4 ms` | `78.7 MiB` |
+| **10–50 MiB** | `none` / uncompressed (6 targets) | `11.6 ms` | `174.0 MiB` |
 
 #### Standalone native binary sizes vs. single 6-platform `cape` (CAPE v4) APE
 

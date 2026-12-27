@@ -186,7 +186,7 @@ CAPE_DARWIN_ARM64_CFLAGS = -O2 -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector -fomit-frame-pointer \
 	-Wall -Wextra -Wl,-dead_strip,-S,-x
 
-CAPE_DARWIN_AMD64_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
+CAPE_DARWIN_AMD64_CFLAGS = -O2 -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector -fomit-frame-pointer \
 	-Wall -Wextra -Wl,-dead_strip,-S,-x
 
@@ -204,31 +204,31 @@ CAPE_DARWIN_AMD64_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 
 ../ape/loaders/linux_amd64_cape.bin.gz: loader_linux.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=x86_64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(LZMA_FREESTANDING_CFLAGS) -o ../ape/loaders/.linux_amd64_cape.bin loader_linux.c
+	clang --target=x86_64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(LZMA_FREESTANDING_CFLAGS) -O2 -o ../ape/loaders/.linux_amd64_cape.bin loader_linux.c
 	gzip -9 -n -c ../ape/loaders/.linux_amd64_cape.bin > $@
 	rm -f ../ape/loaders/.linux_amd64_cape.bin
 
 ../ape/loaders/linux_arm64_cape.bin.gz: loader_linux.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=aarch64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(LZMA_FREESTANDING_ARM64_CFLAGS) -o ../ape/loaders/.linux_arm64_cape.bin loader_linux.c
+	clang --target=aarch64-linux-gnu -fuse-ld=lld -DGOAPE_USE_CAPE $(LZMA_FREESTANDING_ARM64_CFLAGS) -O2 -o ../ape/loaders/.linux_arm64_cape.bin loader_linux.c
 	gzip -9 -n -c ../ape/loaders/.linux_arm64_cape.bin > $@
 	rm -f ../ape/loaders/.linux_arm64_cape.bin
 
 ../ape/loaders/freebsd_amd64_cape.bin.gz: loader_freebsd.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=x86_64-unknown-freebsd13 -fuse-ld=lld -DGOAPE_USE_CAPE $(FREESTANDING_CFLAGS) -o ../ape/loaders/.freebsd_amd64_cape.bin loader_freebsd.c
+	clang --target=x86_64-unknown-freebsd13 -fuse-ld=lld -DGOAPE_USE_CAPE $(FREESTANDING_CFLAGS) -O2 -o ../ape/loaders/.freebsd_amd64_cape.bin loader_freebsd.c
 	gzip -9 -n -c ../ape/loaders/.freebsd_amd64_cape.bin > $@
 	rm -f ../ape/loaders/.freebsd_amd64_cape.bin
 
 ../ape/loaders/freebsd_arm64_cape.bin.gz: loader_freebsd.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=aarch64-unknown-freebsd13 -fuse-ld=lld -DGOAPE_USE_CAPE $(FREESTANDING_CFLAGS) -o ../ape/loaders/.freebsd_arm64_cape.bin loader_freebsd.c
+	clang --target=aarch64-unknown-freebsd13 -fuse-ld=lld -DGOAPE_USE_CAPE $(FREESTANDING_CFLAGS) -O2 -o ../ape/loaders/.freebsd_arm64_cape.bin loader_freebsd.c
 	gzip -9 -n -c ../ape/loaders/.freebsd_arm64_cape.bin > $@
 	rm -f ../ape/loaders/.freebsd_arm64_cape.bin
 
 ../ape/loaders/windows_amd64_cape.bin.gz: loader_windows.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=x86_64-pc-windows-msvc -Os -DGOAPE_USE_CAPE -ffreestanding -fno-stack-protector \
+	clang --target=x86_64-pc-windows-msvc -O2 -DGOAPE_USE_CAPE -ffreestanding -fno-stack-protector \
 		-mno-stack-arg-probe -Ifreestanding_inc -Wall -Wextra \
 		-c -o ../ape/loaders/.windows_amd64_cape.obj loader_windows.c
 	lld-link /entry:goape_win_entry /subsystem:console /nodefaultlib \
@@ -240,7 +240,7 @@ CAPE_DARWIN_AMD64_CFLAGS = -Os -DGOAPE_USE_CAPE -mmacosx-version-min=11.0 \
 
 ../ape/loaders/windows_arm64_cape.bin.gz: loader_windows.c goape_hdr.h third_party/capedec.h
 	@mkdir -p ../ape/loaders
-	clang --target=aarch64-pc-windows-msvc -Os -DGOAPE_USE_CAPE -ffreestanding -fno-stack-protector \
+	clang --target=aarch64-pc-windows-msvc -O2 -DGOAPE_USE_CAPE -ffreestanding -fno-stack-protector \
 		-mno-stack-arg-probe -Ifreestanding_inc -Wall -Wextra \
 		-c -o ../ape/loaders/.windows_arm64_cape.obj loader_windows.c
 	lld-link /entry:goape_win_entry /subsystem:console /nodefaultlib \

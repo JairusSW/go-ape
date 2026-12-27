@@ -57,8 +57,8 @@ func binfmtEntryMatchesMZ(content string) bool {
 		line = strings.TrimSpace(line)
 		if line == "offset 0" {
 			offsetZero = true
-		} else if rest, ok := strings.CutPrefix(line, "magic "); ok {
-			hexMagic := strings.ToLower(strings.TrimSpace(rest))
+		} else if strings.HasPrefix(line, "magic ") {
+			hexMagic := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "magic ")))
 			// "4d5a" is ASCII "MZ" (exact 2-byte Wine/WSLInterop match, or a prefix of "MZqHpF='").
 			if hexMagic == "4d5a" || strings.HasPrefix("4d5a714870463d27", hexMagic) {
 				magicMZ = true

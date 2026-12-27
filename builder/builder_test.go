@@ -399,3 +399,25 @@ func TestBuildReproducibleDeterminism(t *testing.T) {
 		t.Fatalf("reproducible builds differ: len1=%d len2=%d", len(b1), len(b2))
 	}
 }
+
+func TestParseGoMinorVersion(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+		ok   bool
+	}{
+		{"go version go1.24.2 darwin/arm64", 24, true},
+		{"go version go1.18.10 linux/amd64", 18, true},
+		{"go version go1.13 linux/amd64", 13, true},
+		{"go version go1.17rc2 darwin/amd64", 17, true},
+		{"go version go2.0.0 linux/amd64", 99, true},
+		{"go version devel go1.25-abc1234 linux/amd64", 25, true},
+		{"garbage", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := parseGoMinorVersion(tc.in)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("parseGoMinorVersion(%q) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}

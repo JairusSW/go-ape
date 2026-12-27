@@ -759,7 +759,7 @@ var (
 	capeGlobalSemOnce sync.Once
 	capeGlobalSem     chan struct{}
 	capeLowMemSem     = make(chan struct{}, 2)
-	capeLowMemCount   atomic.Int32
+	capeLowMemCount   int32
 	capeScratchPool   sync.Pool
 	capeHeadSem       = make(chan struct{}, 1)
 	capeHeadPool      sync.Pool
@@ -796,7 +796,7 @@ func capeAcquireWorker(level int) *capeWorkerScratch {
 		}
 		capeGlobalSem = make(chan struct{}, n)
 	})
-	lowMem := capeLowMemCount.Load() > 0
+	lowMem := atomic.LoadInt32(&capeLowMemCount) > 0
 	if lowMem {
 		capeLowMemSem <- struct{}{}
 	} else {
@@ -1111,7 +1111,10 @@ func newCapeMatchCache(blen int) *capeMatchCache {
 }
 
 func (mc *capeMatchCache) reset(blen int) {
-	clear(mc.ready[:blen])
+	r := mc.ready[:blen]
+	for i := range r {
+		r[i] = 0
+	}
 	mc.cands = mc.cands[:0]
 }
 
@@ -2055,7 +2058,8 @@ func capeFrameRanges(n int) [][2]int {
 	// Asymmetric parallel frame layout for >= 3 MiB:
 	// Frame 0 is 128 KiB so macOS decodes Mach-O headers in ~0.11 ms and overlaps dlopen()
 	// immediately while worker threads decode the remaining frames (11 frames for 3..16 MiB,
-	// 14 frames for >= 16 MiB so the main thread joins in after dlopen() on large binaries).
+	// 14 frames for >= 16 MiB — 15 total frames fit in 1 wave across 16 workers with zero
+	// extra Huffman table overhead).
 	const f0 = 128 << 10
 	nRest := 11
 	if n >= (16 << 20) {

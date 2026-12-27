@@ -698,23 +698,25 @@ static __attribute__((noinline)) int goape_cape_lz_lit3_tok3(
             ll = 7u + (size_t)ex;
         }
         if (__builtin_expect(ll > blockEnd - out_pos, 0)) return -1;
-        if (__builtin_expect(ll <= 4 && out_pos + 4 <= dst_len, 1)) {
-            unsigned l0 = tl;
-            unsigned l1 = (l0 + 1u) & 3u;
-            unsigned l2 = (l0 + 2u) & 3u;
-            unsigned l3 = (l0 + 3u) & 3u;
-            dst[out_pos + 0] = *lanePs[l0]; lanePs[l0] += (ll > 0);
-            dst[out_pos + 1] = *lanePs[l1]; lanePs[l1] += (ll > 1);
-            dst[out_pos + 2] = *lanePs[l2]; lanePs[l2] += (ll > 2);
-            dst[out_pos + 3] = *lanePs[l3]; lanePs[l3] += (ll > 3);
-            if (__builtin_expect((lanePs[0] > laneEs[0]) | (lanePs[1] > laneEs[1]) |
-                                 (lanePs[2] > laneEs[2]) | (lanePs[3] > laneEs[3]), 0)) return -1;
-            out_pos += ll;
-        } else {
-            for (size_t k = 0; k < ll; k++) {
-                unsigned l = (unsigned)(out_pos & 3u);
-                if (__builtin_expect(lanePs[l] >= laneEs[l], 0)) return -1;
-                dst[out_pos++] = *lanePs[l]++;
+        if (ll > 0) {
+            if (__builtin_expect(ll <= 4 && out_pos + 4 <= dst_len, 1)) {
+                unsigned l0 = tl;
+                unsigned l1 = (l0 + 1u) & 3u;
+                unsigned l2 = (l0 + 2u) & 3u;
+                unsigned l3 = (l0 + 3u) & 3u;
+                dst[out_pos + 0] = *lanePs[l0]; lanePs[l0] += 1;
+                dst[out_pos + 1] = *lanePs[l1]; lanePs[l1] += (ll > 1);
+                dst[out_pos + 2] = *lanePs[l2]; lanePs[l2] += (ll > 2);
+                dst[out_pos + 3] = *lanePs[l3]; lanePs[l3] += (ll > 3);
+                if (__builtin_expect((lanePs[0] > laneEs[0]) | (lanePs[1] > laneEs[1]) |
+                                     (lanePs[2] > laneEs[2]) | (lanePs[3] > laneEs[3]), 0)) return -1;
+                out_pos += ll;
+            } else {
+                for (size_t k = 0; k < ll; k++) {
+                    unsigned l = (unsigned)(out_pos & 3u);
+                    if (__builtin_expect(lanePs[l] >= laneEs[l], 0)) return -1;
+                    dst[out_pos++] = *lanePs[l]++;
+                }
             }
         }
 
@@ -742,11 +744,13 @@ static __attribute__((noinline)) int goape_cape_lz_lit3_tok3(
                 alP += is_big;
                 if (__builtin_expect(alP > nAl, 0)) return -1;
                 unsigned eb = goape_cape_slot_eb[slot];
+                if (__builtin_expect(onb >= 32u, 0)) {
+                    pBits += onb >> 3; onb &= 7u;
+                    if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
+                    ob = goape_cape_rd64(pBits) >> onb;
+                }
                 uint32_t mid = (uint32_t)(ob & (((uint64_t)1u << eb) - 1u));
                 ob >>= eb; onb += eb;
-                pBits += onb >> 3; onb &= 7u;
-                if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
-                ob = goape_cape_rd64(pBits) >> onb;
                 off = goape_cape_slot_base[slot] + (mid << 4) + al;
                 r3 = r2; r2 = r1; r1 = r0; r0 = off;
             }
@@ -808,6 +812,7 @@ static __attribute__((noinline)) int goape_cape_lz_lit3_tok3(
         }
         out_pos += ml;
     }
+    if (pBits + (onb >> 3) > pBitsEnd) return -1;
     rep[0] = r0; rep[1] = r1; rep[2] = r2; rep[3] = r3;
     *out_pos_p = out_pos;
     return 0;
@@ -879,11 +884,13 @@ static __attribute__((noinline)) int goape_cape_lz_lit0_tok2(
                 alP += is_big;
                 if (__builtin_expect(alP > nAl, 0)) return -1;
                 unsigned eb = goape_cape_slot_eb[slot];
+                if (__builtin_expect(onb >= 32u, 0)) {
+                    pBits += onb >> 3; onb &= 7u;
+                    if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
+                    ob = goape_cape_rd64(pBits) >> onb;
+                }
                 uint32_t mid = (uint32_t)(ob & (((uint64_t)1u << eb) - 1u));
                 ob >>= eb; onb += eb;
-                pBits += onb >> 3; onb &= 7u;
-                if (__builtin_expect(pBits > pBitsEnd, 0)) return -1;
-                ob = goape_cape_rd64(pBits) >> onb;
                 off = goape_cape_slot_base[slot] + (mid << 4) + al;
                 r3 = r2; r2 = r1; r1 = r0; r0 = off;
             }
@@ -945,6 +952,7 @@ static __attribute__((noinline)) int goape_cape_lz_lit0_tok2(
         }
         out_pos += ml;
     }
+    if (pBits + (onb >> 3) > pBitsEnd) return -1;
     rep[0] = r0; rep[1] = r1; rep[2] = r2; rep[3] = r3;
     *out_pos_p = out_pos;
     *litP_p = litP;

@@ -8,21 +8,21 @@
   },
   "startup": {
     "programs": [
-      {"name": "0–10 MiB", "max_ms": 86.0, "max_mib": 40.0, "points": [
-        {"name": "native", "ms": 3.96, "bytes": 5928298, "dx": 4, "dy": -32, "anchor": "middle"},
-        {"name": "cape", "ms": 5.50, "bytes": 6109686, "dx": -16, "dy": 0, "anchor": "end"},
-        {"name": "zstd", "ms": 6.20, "bytes": 7385457, "dx": 8, "dy": 34, "anchor": "end"},
-        {"name": "lzma", "ms": 30.13, "bytes": 5894942, "dx": -14, "dy": -4, "anchor": "end"},
-        {"name": "gzip", "ms": 74.11, "bytes": 19892901, "dx": 16, "dy": -4, "anchor": "start"},
-        {"name": "uncompressed", "ms": 4.65, "bytes": 37145932, "dx": -14, "dy": -4, "anchor": "end"}
+      {"name": "0–10 MiB", "max_ms": 125.0, "max_mib": 40.0, "points": [
+        {"name": "native", "ms": 3.80, "bytes": 5928298, "dx": 4, "dy": -32, "anchor": "middle"},
+        {"name": "cape", "ms": 5.65, "bytes": 6109686, "dx": -16, "dy": 0, "anchor": "end"},
+        {"name": "zstd", "ms": 6.30, "bytes": 7385457, "dx": 8, "dy": 34, "anchor": "end"},
+        {"name": "lzma", "ms": 30.87, "bytes": 5894942, "dx": -14, "dy": -4, "anchor": "end"},
+        {"name": "gzip", "ms": 111.59, "bytes": 19892901, "dx": 16, "dy": -4, "anchor": "start"},
+        {"name": "uncompressed", "ms": 4.66, "bytes": 37145932, "dx": -14, "dy": -4, "anchor": "end"}
       ]},
-      {"name": "10–50 MiB", "max_ms": 275.0, "max_mib": 195.0, "points": [
-        {"name": "native", "ms": 9.78, "bytes": 29827586, "dx": -2, "dy": -32, "anchor": "middle"},
-        {"name": "cape", "ms": 14.68, "bytes": 35448110, "dx": -14, "dy": -8, "anchor": "end"},
-        {"name": "zstd", "ms": 17.84, "bytes": 39991756, "dx": 8, "dy": 32, "anchor": "end"},
-        {"name": "lzma", "ms": 91.45, "bytes": 31549777, "dx": -14, "dy": -4, "anchor": "end"},
-        {"name": "gzip", "ms": 242.30, "bytes": 82572842, "dx": 16, "dy": -4, "anchor": "start"},
-        {"name": "uncompressed", "ms": 12.29, "bytes": 182473799, "dx": -14, "dy": -4, "anchor": "end"}
+      {"name": "10–50 MiB", "max_ms": 290.0, "max_mib": 195.0, "points": [
+        {"name": "native", "ms": 10.02, "bytes": 29827586, "dx": -2, "dy": -32, "anchor": "middle"},
+        {"name": "cape", "ms": 13.44, "bytes": 35448110, "dx": -14, "dy": -8, "anchor": "end"},
+        {"name": "zstd", "ms": 16.98, "bytes": 39991756, "dx": 8, "dy": 32, "anchor": "end"},
+        {"name": "lzma", "ms": 95.70, "bytes": 31549777, "dx": -14, "dy": -4, "anchor": "end"},
+        {"name": "gzip", "ms": 260.36, "bytes": 82572842, "dx": 16, "dy": -4, "anchor": "start"},
+        {"name": "uncompressed", "ms": 11.61, "bytes": 182473799, "dx": -14, "dy": -4, "anchor": "end"}
       ]}
     ]
   },

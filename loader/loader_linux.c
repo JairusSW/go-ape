@@ -381,9 +381,10 @@ static int mmap_ok(long r) {
 }
 
 #ifdef GOAPE_USE_CAPE
-#define MAX_ZSTD_THREADS 16
+#define MAX_ZSTD_THREADS 32
+#define MAX_CAPE_WORKERS 16
 /* CAPE decoder states are dynamically mmap'd per decode call to keep static BSS minimal. */
-static uint8_t g_worker_stacks[MAX_ZSTD_THREADS - 1][16384] __attribute__((aligned(16)));
+static uint8_t g_worker_stacks[MAX_CAPE_WORKERS - 1][16384] __attribute__((aligned(16)));
 #else
 #define MAX_ZSTD_THREADS 4
 #ifdef GOAPE_USE_LZMA
@@ -494,6 +495,66 @@ static void zstd_frame_worker(void *arg) {
 static struct goape_cape_state *g_cape_states = 0;
 static size_t g_cape_states_bytes = 0;
 static uint32_t g_cape_states_cap = 0;
+
+struct linux_cape_pool {
+    struct zstd_frame_job *jobs;
+    const int             *indices;
+    int                    count;
+    int                    next_idx;
+};
+
+struct linux_cape_warg {
+    struct linux_cape_pool  *pool;
+    struct goape_cape_state *st;
+};
+
+static void linux_cape_pool_worker(void *arg) {
+    struct linux_cape_warg *wa = (struct linux_cape_warg *)arg;
+    struct linux_cape_pool *pool = wa->pool;
+    for (;;) {
+        int pos = __atomic_fetch_add(&pool->next_idx, 1, __ATOMIC_RELAXED);
+        if (pos >= pool->count) break;
+        int idx = pool->indices ? pool->indices[pos] : pos;
+        pool->jobs[idx].cape_st = wa->st;
+        zstd_frame_worker(&pool->jobs[idx]);
+    }
+}
+
+static void run_cape_pool_linux(struct zstd_frame_job *jobs, const int *indices, int count, struct goape_cape_state *states) {
+    int nworkers = (count < MAX_CAPE_WORKERS) ? count : MAX_CAPE_WORKERS;
+    if (nworkers < 1) return;
+    struct linux_cape_pool pool;
+    pool.jobs = jobs;
+    pool.indices = indices;
+    pool.count = count;
+    pool.next_idx = 0;
+    struct linux_cape_warg wargs[MAX_CAPE_WORKERS];
+    for (int i = 0; i < nworkers; i++) {
+        wargs[i].pool = &pool;
+        wargs[i].st = &states[i];
+    }
+    if (nworkers == 1) {
+        linux_cape_pool_worker(&wargs[0]);
+        return;
+    }
+    int ctids[MAX_CAPE_WORKERS];
+    int spawned[MAX_CAPE_WORKERS];
+    for (int i = 1; i < nworkers; i++) {
+        ctids[i] = 1;
+        long tid = spawn_thread(linux_cape_pool_worker, &wargs[i],
+                                g_worker_stacks[i - 1] + sizeof(g_worker_stacks[0]), &ctids[i]);
+        spawned[i] = (tid > 0) ? 1 : 0;
+    }
+    linux_cape_pool_worker(&wargs[0]);
+    for (int i = 1; i < nworkers; i++) {
+        if (spawned[i]) {
+            int v;
+            while ((v = __atomic_load_n(&ctids[i], __ATOMIC_ACQUIRE)) != 0) {
+                sys4(SYS_futex, (long)(uintptr_t)&ctids[i], FUTEX_WAIT, v, 0);
+            }
+        }
+    }
+}
 #endif
 
 struct linux_pctab_job {
@@ -581,19 +642,20 @@ static int decompress_zstd_buf(
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
     size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
     if (data_off > src_len) return -1;
-    if (!g_cape_states || g_cape_states_cap < nf) {
+    uint32_t cap_need = (nf < MAX_CAPE_WORKERS) ? nf : MAX_CAPE_WORKERS;
+    if (!g_cape_states || g_cape_states_cap < cap_need) {
         if (g_cape_states) {
             sys2(SYS_munmap, (long)(uintptr_t)g_cape_states, (long)g_cape_states_bytes);
             g_cape_states = 0;
             g_cape_states_bytes = 0;
             g_cape_states_cap = 0;
         }
-        size_t need = (size_t)nf * sizeof(struct goape_cape_state);
+        size_t need = (size_t)cap_need * sizeof(struct goape_cape_state);
         long m = sys6(SYS_mmap, 0, (long)need, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (!mmap_ok(m)) return -1;
         g_cape_states = (struct goape_cape_state *)(uintptr_t)m;
         g_cape_states_bytes = need;
-        g_cape_states_cap = nf;
+        g_cape_states_cap = cap_need;
     }
     struct goape_cape_state *cape_states = g_cape_states;
     int has_wave2 = 0;
@@ -618,7 +680,7 @@ static int decompress_zstd_buf(
         jobs[i].dict_len = dict_len;
         jobs[i].bcj_arm64 = bcj_arm64;
         jobs[i].exdiff = exdiff;
-        jobs[i].cape_st = &cape_states[i];
+        jobs[i].cape_st = 0;
         jobs[i].ex_out_off = aux;
         jobs[i].ex_out_len = 0;
         jobs[i].ex_fused = 0;
@@ -704,6 +766,13 @@ static int decompress_zstd_buf(
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = (uint8_t *)(uintptr_t)exbuf + jobs[i].dst_off;
         }
+#ifdef GOAPE_USE_CAPE
+        run_cape_pool_linux(jobs, 0, nframes, cape_states);
+        int all_ok = 1;
+        for (int i = 0; i < nframes; i++) {
+            if (!jobs[i].ok) all_ok = 0;
+        }
+#else
         int ctids[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
         for (int i = 1; i < nframes; i++) {
@@ -728,6 +797,7 @@ static int decompress_zstd_buf(
             }
             if (!jobs[i].ok) all_ok = 0;
         }
+#endif
         int rc = -1;
         if (all_ok) {
 #ifdef GOAPE_USE_CAPE
@@ -751,10 +821,6 @@ static int decompress_zstd_buf(
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = out + jobs[i].dst_off;
         }
-        if (nframes == 1) {
-            zstd_frame_worker(&jobs[0]);
-            return jobs[0].ok ? 0 : -1;
-        }
 #ifdef GOAPE_USE_CAPE
         if (has_wave2) {
             int all_ok = 1;
@@ -767,28 +833,8 @@ static int decompress_zstd_buf(
                     }
                 }
                 if (wn == 0) continue;
-                int ctids[MAX_ZSTD_THREADS];
-                int spawned[MAX_ZSTD_THREADS];
-                for (int k = 1; k < wn; k++) {
-                    ctids[k] = 1;
-                    long tid = spawn_thread(zstd_frame_worker, &jobs[wlist[k]],
-                                            g_worker_stacks[k - 1] + sizeof(g_worker_stacks[0]), &ctids[k]);
-                    if (tid > 0) {
-                        spawned[k] = 1;
-                    } else {
-                        spawned[k] = 0;
-                        zstd_frame_worker(&jobs[wlist[k]]);
-                    }
-                }
-                zstd_frame_worker(&jobs[wlist[0]]);
-                if (!jobs[wlist[0]].ok) all_ok = 0;
-                for (int k = 1; k < wn; k++) {
-                    if (spawned[k]) {
-                        int v;
-                        while ((v = __atomic_load_n(&ctids[k], __ATOMIC_ACQUIRE)) != 0) {
-                            sys4(SYS_futex, (long)(uintptr_t)&ctids[k], FUTEX_WAIT, v, 0);
-                        }
-                    }
+                run_cape_pool_linux(jobs, wlist, wn, cape_states);
+                for (int k = 0; k < wn; k++) {
                     if (!jobs[wlist[k]].ok) all_ok = 0;
                 }
             }
@@ -801,7 +847,17 @@ static int decompress_zstd_buf(
             }
             return all_ok ? 0 : -1;
         }
-#endif
+        run_cape_pool_linux(jobs, 0, nframes, cape_states);
+        int all_ok = 1;
+        for (int i = 0; i < nframes; i++) {
+            if (!jobs[i].ok) all_ok = 0;
+        }
+        return all_ok ? 0 : -1;
+#else
+        if (nframes == 1) {
+            zstd_frame_worker(&jobs[0]);
+            return jobs[0].ok ? 0 : -1;
+        }
         int ctids[MAX_ZSTD_THREADS];
         int spawned[MAX_ZSTD_THREADS];
         for (int i = 1; i < nframes; i++) {
@@ -827,6 +883,7 @@ static int decompress_zstd_buf(
             if (!jobs[i].ok) all_ok = 0;
         }
         return all_ok ? 0 : -1;
+#endif
     }
 
 #ifdef GOAPE_USE_CAPE

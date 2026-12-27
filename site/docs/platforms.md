@@ -30,11 +30,11 @@ Default compression is **`cape`** (CAPE v4: 4-stream LUT Huffman + LZ77 + `GRLC`
 
 | Mode | Best For | 0–10 MiB Avg (macOS, 6 targets) | 10–50 MiB Avg (macOS, 6 targets) |
 | --- | --- | ---: | ---: |
-| `native` (1 target) | Baseline | `4.0 ms` · `5.7 MiB` | `9.8 ms` · `28.4 MiB` |
-| **`cape` (default)** | Smallest + fastest compressed startup | `5.5 ms` · `5.8 MiB` | `14.7 ms` · `33.8 MiB` |
-| `zstd` | Standard Zstandard format | `6.2 ms` · `7.0 MiB` | `17.8 ms` · `38.1 MiB` |
-| `lzma` | Standard LZMA1 format | `30.1 ms` · `5.6 MiB` | `91.5 ms` · `30.1 MiB` |
-| `gzip` | Plain POSIX `gzip` (`--no-loader`) | `74.1 ms` · `19.0 MiB` | `242.3 ms` · `78.7 MiB` |
-| `none` | Zero decompression / zero-copy `mmap` | `4.7 ms` · `35.4 MiB` | `12.3 ms` · `174.0 MiB` |
+| `native` (1 target) | Baseline | `3.8 ms` · `5.7 MiB` | `10.0 ms` · `28.4 MiB` |
+| **`cape` (default)** | Smallest + fastest compressed startup | `5.7 ms` · `5.8 MiB` | `13.4 ms` · `33.8 MiB` |
+| `zstd` | Standard Zstandard format | `6.3 ms` · `7.0 MiB` | `17.0 ms` · `38.1 MiB` |
+| `lzma` | Standard LZMA1 format | `30.9 ms` · `5.6 MiB` | `95.7 ms` · `30.1 MiB` |
+| `gzip` | Plain POSIX `gzip` (`--no-loader`) | `111.6 ms` · `19.0 MiB` | `260.4 ms` · `78.7 MiB` |
+| `none` | Zero decompression / zero-copy `mmap` | `4.7 ms` · `35.4 MiB` | `11.6 ms` · `174.0 MiB` |
 
 CAPE always uses maximum compression by default; pass `--fast` for ~3× faster dev builds.

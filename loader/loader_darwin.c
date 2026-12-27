@@ -303,10 +303,15 @@ static int src_read(const struct payload_src *src, void *dst, size_t n, uint64_t
     return pread_all(src->sfd, dst, n, src->file_off + off);
 }
 
-static int read_uleb128(const uint8_t **pp, const uint8_t *end, uint64_t *out) {
+static inline int read_uleb128(const uint8_t **pp, const uint8_t *end, uint64_t *out) {
+    const uint8_t *p = *pp;
+    if (__builtin_expect(p < end && (*p & 0x80) == 0, 1)) {
+        *out = *p++;
+        *pp = p;
+        return 0;
+    }
     uint64_t result = 0;
     unsigned shift = 0;
-    const uint8_t *p = *pp;
     while (p < end) {
         uint8_t byte = *p++;
         if (shift >= 64) return -1;
@@ -375,16 +380,116 @@ static int resolve_symbol(void **handles, int ndylibs, int lib_ordinal, const ch
     return 0;
 }
 
-static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info *segs, int nsegs, int64_t slide) {
+typedef uint64_t goape_dar_u64_ua __attribute__((aligned(1)));
+
+static inline void rebase_add_contig(uint8_t *dst, uint64_t count, uint64_t uslide) {
+    goape_dar_u64_ua *wp = (goape_dar_u64_ua *)dst;
+    uint64_t i = 0;
+#if (defined(__aarch64__) || defined(__arm64__)) && !defined(GOAPE_NO_SIMD)
+    if (count >= 4) {
+        uint64x2_t vs = vdupq_n_u64(uslide);
+        for (; i + 4 <= count; i += 4) {
+            uint64x2_t a = vld1q_u64((const uint64_t *)(dst + i * 8));
+            uint64x2_t b = vld1q_u64((const uint64_t *)(dst + (i + 2) * 8));
+            vst1q_u64((uint64_t *)(dst + i * 8), vaddq_u64(a, vs));
+            vst1q_u64((uint64_t *)(dst + (i + 2) * 8), vaddq_u64(b, vs));
+        }
+    }
+#elif defined(__x86_64__) && !defined(GOAPE_NO_SIMD)
+    if (count >= 4) {
+        __m128i vs = _mm_set1_epi64x((long long)uslide);
+        for (; i + 4 <= count; i += 4) {
+            __m128i a = _mm_loadu_si128((const __m128i *)(dst + i * 8));
+            __m128i b = _mm_loadu_si128((const __m128i *)(dst + (i + 2) * 8));
+            _mm_storeu_si128((__m128i *)(dst + i * 8), _mm_add_epi64(a, vs));
+            _mm_storeu_si128((__m128i *)(dst + (i + 2) * 8), _mm_add_epi64(b, vs));
+        }
+    }
+#endif
+    for (; i < count; i++) {
+        wp[i] += uslide;
+    }
+}
+
+static int apply_rebase_stream(
+    const uint8_t *data, size_t size,
+    struct seg_info *segs, int nsegs, int64_t slide
+) {
     const uint8_t *p = data;
     const uint8_t *end = data + size;
+    const uint64_t uslide = (uint64_t)slide;
     uint8_t type = 0;
     int seg_index = -1;
     uint8_t *seg_base = NULL;
     size_t seg_limit = 0;
     uint64_t seg_offset = 0;
 
+    uint8_t *seg_addrs[16];
+    size_t seg_lims[16];
+    int nfast = (nsegs < 16) ? nsegs : 16;
+    for (int i = 0; i < 16; i++) {
+        if (i < nfast && !segs[i].is_pagezero && segs[i].mapped_size >= 8) {
+            seg_addrs[i] = (uint8_t *)segs[i].mapped_addr;
+            seg_lims[i] = segs[i].mapped_size - 8;
+        } else {
+            seg_addrs[i] = NULL;
+            seg_lims[i] = 0;
+        }
+    }
+
     while (p < end) {
+        /* Ultra-fast path for Go's dominant Mach-O rebase pattern:
+         * repeating (SET_SEGMENT_AND_OFFSET_ULEB, DO_REBASE_IMM_TIMES) pairs. */
+        if (__builtin_expect(type == REBASE_TYPE_POINTER && p + 8 <= end && (*p & REBASE_OPCODE_MASK) == REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB, 1)) {
+            int s = *p++ & REBASE_IMMEDIATE_MASK;
+            uint64_t off;
+            uint8_t b0 = *p++;
+            if ((b0 & 0x80) == 0) {
+                off = b0;
+            } else {
+                off = b0 & 0x7Fu;
+                uint8_t b1 = *p++;
+                off |= (uint64_t)(b1 & 0x7Fu) << 7;
+                if (b1 & 0x80) {
+                    uint8_t b2 = *p++;
+                    off |= (uint64_t)(b2 & 0x7Fu) << 14;
+                    if (b2 & 0x80) {
+                        uint8_t b3 = *p++;
+                        off |= (uint64_t)(b3 & 0x7Fu) << 21;
+                        if (__builtin_expect(b3 & 0x80, 0)) {
+                            unsigned sh = 28;
+                            for (;;) {
+                                if (p >= end || sh >= 64) return -1;
+                                uint8_t bx = *p++;
+                                off |= (uint64_t)(bx & 0x7Fu) << sh;
+                                if ((bx & 0x80) == 0) break;
+                                sh += 7;
+                            }
+                        }
+                    }
+                }
+            }
+            seg_index = s;
+            seg_offset = off;
+            seg_base = seg_addrs[s];
+            seg_limit = seg_lims[s];
+            if (__builtin_expect(p < end && (*p & REBASE_OPCODE_MASK) == REBASE_OPCODE_DO_REBASE_IMM_TIMES, 1)) {
+                uint8_t imm = *p++ & REBASE_IMMEDIATE_MASK;
+                if (__builtin_expect(imm == 1 && seg_base != NULL && seg_offset <= seg_limit, 1)) {
+                    *(goape_dar_u64_ua *)(seg_base + seg_offset) += uslide;
+                    seg_offset += 8;
+                    continue;
+                }
+                if (__builtin_expect(!seg_base, 0)) return -1;
+                if (imm > 0) {
+                    if (__builtin_expect(seg_offset > seg_limit || (uint64_t)(imm - 1) * 8 > seg_limit - seg_offset, 0)) return -1;
+                    rebase_add_contig(seg_base + seg_offset, imm, uslide);
+                    seg_offset += (uint64_t)imm * 8;
+                }
+            }
+            continue;
+        }
+
         uint8_t op = *p & REBASE_OPCODE_MASK;
         uint8_t imm = *p & REBASE_IMMEDIATE_MASK;
         p++;
@@ -397,12 +502,8 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
         case REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB:
             seg_index = imm;
             if (read_uleb128(&p, end, &seg_offset) != 0) return -1;
-            if (seg_index < 0 || seg_index >= nsegs || segs[seg_index].is_pagezero || segs[seg_index].mapped_size < 8) {
-                seg_base = NULL; seg_limit = 0;
-            } else {
-                seg_base = (uint8_t *)segs[seg_index].mapped_addr;
-                seg_limit = segs[seg_index].mapped_size - 8;
-            }
+            seg_base = seg_addrs[seg_index];
+            seg_limit = seg_lims[seg_index];
             break;
         case REBASE_OPCODE_ADD_ADDR_ULEB: {
             uint64_t delta;
@@ -417,13 +518,7 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
             if (imm > 0) {
                 if (__builtin_expect(seg_offset > seg_limit || (uint64_t)(imm - 1) * 8 > seg_limit - seg_offset, 0)) return -1;
-                uint64_t *wp = (uint64_t *)(void *)(seg_base + seg_offset);
-                for (uint8_t i = 0; i < imm; i++) {
-                    uint64_t val;
-                    memcpy(&val, wp + i, 8);
-                    val = (uint64_t)((int64_t)val + slide);
-                    memcpy(wp + i, &val, 8);
-                }
+                rebase_add_contig(seg_base + seg_offset, imm, uslide);
                 seg_offset += (uint64_t)imm * 8;
             }
             break;
@@ -433,13 +528,7 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
             if (count > 0) {
                 if (__builtin_expect(seg_offset > seg_limit || (count - 1) > (seg_limit - seg_offset) / 8, 0)) return -1;
-                uint64_t *wp = (uint64_t *)(void *)(seg_base + seg_offset);
-                for (uint64_t i = 0; i < count; i++) {
-                    uint64_t val;
-                    memcpy(&val, wp + i, 8);
-                    val = (uint64_t)((int64_t)val + slide);
-                    memcpy(wp + i, &val, 8);
-                }
+                rebase_add_contig(seg_base + seg_offset, count, uslide);
                 seg_offset += count * 8;
             }
             break;
@@ -447,10 +536,7 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
         case REBASE_OPCODE_DO_REBASE_ADD_ADDR_ULEB: {
             uint64_t delta;
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base || seg_offset > seg_limit, 0)) return -1;
-            uint64_t val;
-            memcpy(&val, seg_base + seg_offset, 8);
-            val = (uint64_t)((int64_t)val + slide);
-            memcpy(seg_base + seg_offset, &val, 8);
+            *(goape_dar_u64_ua *)(seg_base + seg_offset) += uslide;
             if (read_uleb128(&p, end, &delta) != 0) return -1;
             seg_offset += 8 + delta;
             break;
@@ -461,18 +547,19 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
             if (read_uleb128(&p, end, &skip) != 0) return -1;
             if (skip > UINT64_MAX - 8) return -1;
             if (__builtin_expect(type != REBASE_TYPE_POINTER || !seg_base, 0)) return -1;
-            uint64_t stride = 8 + skip;
-            for (uint64_t i = 0; i < count; i++) {
-                if (__builtin_expect(seg_offset > seg_limit, 0)) return -1;
-                uint64_t val;
-                memcpy(&val, seg_base + seg_offset, 8);
-                val = (uint64_t)((int64_t)val + slide);
-                memcpy(seg_base + seg_offset, &val, 8);
-                if (seg_offset > UINT64_MAX - stride) {
-                    if (i + 1 < count) return -1;
-                    break;
+            if (count > 0) {
+                uint64_t stride = 8 + skip;
+                if (__builtin_expect(seg_offset > seg_limit || (count - 1) > (seg_limit - seg_offset) / stride, 0)) return -1;
+                uint8_t *cur = seg_base + seg_offset;
+                for (uint64_t i = 0; i < count; i++) {
+                    *(goape_dar_u64_ua *)cur += uslide;
+                    cur += stride;
                 }
-                seg_offset += stride;
+                if (count > 1 && seg_offset > UINT64_MAX - count * stride) {
+                    seg_offset += (count - 1) * stride;
+                } else {
+                    seg_offset += count * stride;
+                }
             }
             break;
         }
@@ -481,6 +568,78 @@ static int apply_rebase_stream(const uint8_t *data, size_t size, struct seg_info
         }
     }
     return 0;
+}
+
+struct predl_job {
+    char paths[MAX_DYLIBS][256];
+    int  weak[MAX_DYLIBS];
+    int  ndylibs;
+    void *handles[MAX_DYLIBS];
+    int  failed;
+};
+
+static pthread_t        g_predl_thread;
+static int              g_predl_active = 0;
+static int              g_predl_valid = 0;
+static struct predl_job g_predl_job;
+
+static void join_predl_async(void) {
+    if (g_predl_active) {
+        pthread_join(g_predl_thread, NULL);
+        g_predl_active = 0;
+    }
+}
+
+struct dyld_info_pool {
+    struct seg_info    *segs;
+    int                 nsegs;
+    int64_t             slide;
+    void              **handles;
+    int                 ndylibs;
+    const uint8_t      *bind_buf;
+    size_t              bind_size;
+    const uint8_t      *lazy_buf;
+    size_t              lazy_size;
+    int                 bind_claimed;
+    int                 wait_predl;
+    struct { void *addr; size_t len; } ic_chunks[64];
+    int                 nic;
+    int                 next_ic;
+    int                 err;
+};
+
+static int apply_bind_stream(
+    const uint8_t *data, size_t size, int is_lazy,
+    struct seg_info *segs, int nsegs, void **handles, int ndylibs
+);
+
+static void *dyld_info_worker(void *arg) {
+    struct dyld_info_pool *p = (struct dyld_info_pool *)arg;
+    if ((p->bind_buf || p->lazy_buf) &&
+        __atomic_exchange_n(&p->bind_claimed, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (p->wait_predl) {
+            join_predl_async();
+            if (g_predl_job.failed) {
+                __atomic_store_n(&p->err, 1, __ATOMIC_RELAXED);
+                return NULL;
+            }
+            for (int i = 0; i < p->ndylibs; i++) p->handles[i] = g_predl_job.handles[i];
+        }
+        if (p->bind_buf && apply_bind_stream(p->bind_buf, p->bind_size, 0, p->segs, p->nsegs, p->handles, p->ndylibs) != 0) {
+            __atomic_store_n(&p->err, 1, __ATOMIC_RELAXED);
+            return NULL;
+        }
+        if (p->lazy_buf && apply_bind_stream(p->lazy_buf, p->lazy_size, 1, p->segs, p->nsegs, p->handles, p->ndylibs) != 0) {
+            __atomic_store_n(&p->err, 1, __ATOMIC_RELAXED);
+            return NULL;
+        }
+    }
+    for (;;) {
+        int ci = __atomic_fetch_add(&p->next_ic, 1, __ATOMIC_RELAXED);
+        if (ci >= p->nic) break;
+        sys_icache_invalidate(p->ic_chunks[ci].addr, p->ic_chunks[ci].len);
+    }
+    return NULL;
 }
 
 static int do_bind_at(
@@ -901,8 +1060,8 @@ static void jump_unixthread_x86_64(uintptr_t entry, int argc, char **vec, size_t
  * Returns MAP_FAILED on error.
  */
 #ifdef GOAPE_USE_CAPE
-#define MAX_ZSTD_THREADS 16
-#define MAX_CAPE_WORKERS 12
+#define MAX_ZSTD_THREADS 32
+#define MAX_CAPE_WORKERS 16
 #else
 #define MAX_ZSTD_THREADS 4
 #endif
@@ -1042,9 +1201,32 @@ static void scan_macho_gopcln(const uint8_t *buf, size_t len) {
 }
 #endif
 
-/* Pre-load non-libSystem Mach-O dylibs (e.g. Security/CoreFoundation) from Frame 0
- * while worker threads decode Frames 1..N in parallel! */
-static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
+/* Background async dlopen() for non-libSystem Mach-O dylibs (e.g. Security/CoreFoundation):
+ * spawned right after Frame 0 decodes so dlopen() overlaps with BOTH Frames 1..N decompression
+ * AND exec_macho_in_memory's memmove / mprotect(__TEXT, RX) / parallel icache / rebase! */
+static void *predl_async_worker(void *arg) {
+    struct predl_job *j = (struct predl_job *)arg;
+    for (int i = 0; i < j->ndylibs; i++) {
+        if (strcmp(j->paths[i], "/usr/lib/libSystem.B.dylib") == 0) {
+            j->handles[i] = RTLD_DEFAULT;
+            continue;
+        }
+        void *h = dlopen(j->paths[i], RTLD_LAZY | RTLD_NOLOAD);
+        if (!h) {
+            h = dlopen(j->paths[i], RTLD_LAZY | RTLD_GLOBAL);
+        }
+        if (!h && !j->weak[i]) {
+            j->failed = 1;
+            return NULL;
+        }
+        j->handles[i] = h;
+    }
+    return NULL;
+}
+
+static void start_predl_macho_dylibs(const uint8_t *buf, size_t len) {
+    join_predl_async();
+    g_predl_valid = 0;
     if (len < sizeof(struct mach_header_64)) return;
     struct mach_header_64 mh;
     memcpy(&mh, buf, sizeof(mh));
@@ -1054,6 +1236,9 @@ static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
         sizeof(mh) + (uint64_t)mh.sizeofcmds > len) {
         return;
     }
+    g_predl_job.ndylibs = 0;
+    g_predl_job.failed = 0;
+    int has_ext = 0;
     const uint8_t *cur = buf + sizeof(mh);
     const uint8_t *end = cur + mh.sizeofcmds;
     for (uint32_t i = 0; i < mh.ncmds; i++) {
@@ -1062,22 +1247,38 @@ static void pre_dlopen_macho_dylibs(const uint8_t *buf, size_t len) {
         if (lc->cmdsize < sizeof(struct load_command) || cur + lc->cmdsize > end) break;
         if (lc->cmd == LC_LOAD_DYLIB || lc->cmd == LC_LOAD_WEAK_DYLIB ||
             lc->cmd == LC_REEXPORT_DYLIB || lc->cmd == LC_LAZY_LOAD_DYLIB) {
-            if (lc->cmdsize >= sizeof(struct dylib_command)) {
+            if (lc->cmdsize >= sizeof(struct dylib_command) && g_predl_job.ndylibs < MAX_DYLIBS) {
                 const struct dylib_command *dc = (const struct dylib_command *)cur;
                 uint32_t noff = dc->dylib.name.offset;
                 if (noff < lc->cmdsize) {
                     const char *name = (const char *)(cur + noff);
-                    if (memchr(name, '\0', lc->cmdsize - noff) &&
-                        strcmp(name, "/usr/lib/libSystem.B.dylib") != 0) {
-                        if (!dlopen(name, RTLD_LAZY | RTLD_NOLOAD)) {
-                            (void)dlopen(name, RTLD_LAZY | RTLD_GLOBAL);
-                        }
+                    const void *nul = memchr(name, '\0', lc->cmdsize - noff);
+                    if (nul) {
+                        size_t nlen = (size_t)((const char *)nul - name);
+                        if (nlen >= sizeof(g_predl_job.paths[0])) return;
+                        int idx = g_predl_job.ndylibs++;
+                        memcpy(g_predl_job.paths[idx], name, nlen + 1);
+                        g_predl_job.weak[idx] = (lc->cmd == LC_LOAD_WEAK_DYLIB);
+                        g_predl_job.handles[idx] = NULL;
+                        if (strcmp(name, "/usr/lib/libSystem.B.dylib") != 0) has_ext = 1;
                     }
                 }
             }
         }
         cur += lc->cmdsize;
     }
+    if (!has_ext) return;
+    pthread_attr_t pattr;
+    int has_pattr = (pthread_attr_init(&pattr) == 0);
+    if (has_pattr) {
+        pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+        pthread_attr_setstacksize(&pattr, 65536);
+    }
+    if (pthread_create(&g_predl_thread, has_pattr ? &pattr : NULL, predl_async_worker, &g_predl_job) == 0) {
+        g_predl_active = 1;
+        g_predl_valid = 1;
+    }
+    if (has_pattr) pthread_attr_destroy(&pattr);
 }
 
 struct pctab_async_job {
@@ -1269,7 +1470,7 @@ static void run_cape_pool(struct zstd_frame_job *jobs, int nframes, struct goape
                         }
                     }
                 }
-                pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+                start_predl_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
             }
         }
         __atomic_store_n(&pool.predl_done, 1, __ATOMIC_RELEASE);
@@ -1544,7 +1745,7 @@ static int decompress_zstd_buf(
         if (has_pattr) pthread_attr_destroy(&pattr);
         zstd_frame_worker(&jobs[0]);
         if (jobs[0].ok && bcj_kind != GOAPE_BCJ_NONE && jobs[0].dst_off == 0) {
-            pre_dlopen_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
+            start_predl_macho_dylibs(jobs[0].dst, jobs[0].dst_len);
         }
         int all_ok = jobs[0].ok;
         for (int i = 1; i < nframes; i++) {
@@ -1728,6 +1929,7 @@ static uint8_t *decompress_zstd_entry(int sfd, uint64_t file_size, const struct 
         el.off = delta;
         uint8_t *out = decompress_zstd_rec((const uint8_t *)file_map, (uint64_t)map_len, &el, hdr, hdr_len, bcj_kind, 0);
         if (!allow_async_pctab || out == MAP_FAILED) {
+            join_predl_async();
             join_pctab_async();
         }
         munmap(file_map, map_len);
@@ -2015,19 +2217,25 @@ static int exec_macho_in_memory(
     uintptr_t base_addr = 0;
     int64_t slide = 0;
 
+    int handles_ready = 0;
     if (in_place) {
-        /* Resolve dylibs BEFORE mutating mem_to_unmap in-place so fallback stays intact. */
-        for (int i = 0; i < ndylibs; i++) {
-            if (strcmp(dylibs[i].path, "/usr/lib/libSystem.B.dylib") == 0) {
-                handles[i] = RTLD_DEFAULT;
-                continue;
+        /* If background predl_async_worker is loading dylibs, let it keep running in parallel
+         * with memmove(__LINKEDIT), mprotect(__TEXT, RX), parallel icache, and rebase! */
+        if (!g_predl_valid || g_predl_job.ndylibs != ndylibs) {
+            join_predl_async();
+            for (int i = 0; i < ndylibs; i++) {
+                if (strcmp(dylibs[i].path, "/usr/lib/libSystem.B.dylib") == 0) {
+                    handles[i] = RTLD_DEFAULT;
+                    continue;
+                }
+                void *h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_NOLOAD);
+                if (!h) {
+                    h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_GLOBAL);
+                }
+                if (!h && !dylibs[i].weak) goto fail_cmds;
+                handles[i] = h;
             }
-            void *h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_NOLOAD);
-            if (!h) {
-                h = dlopen(dylibs[i].path, RTLD_LAZY | RTLD_GLOBAL);
-            }
-            if (!h && !dylibs[i].weak) goto fail_cmds;
-            handles[i] = h;
+            handles_ready = 1;
         }
         base = mem_to_unmap;
         base_addr = (uintptr_t)base;
@@ -2181,32 +2389,122 @@ static int exec_macho_in_memory(
         if (dl_fail || __atomic_load_n(&rpool.err, __ATOMIC_RELAXED)) {
             goto fail_unmap;
         }
+        handles_ready = 1;
     }
 
     int text_prot_done = 0;
     if (has_dyld_info) {
+        /* Unified parallel pool for LC_DYLD_INFO_ONLY (all Go macOS binaries):
+         * runs mprotect(__TEXT, RX), parallel sys_icache_invalidate(__TEXT),
+         * parallel split apply_rebase_range, and concurrent apply_bind_stream! */
+        struct dyld_info_pool dpool;
+        memset(&dpool, 0, sizeof(dpool));
+        dpool.segs = segs;
+        dpool.nsegs = nsegs;
+        dpool.slide = slide;
+        dpool.handles = handles;
+        dpool.ndylibs = ndylibs;
+        dpool.wait_predl = !handles_ready;
+
+        if (text_seg_idx >= 0 && segs[text_seg_idx].mapped_size > 0) {
+            uint64_t t_off = segs[text_seg_idx].vmaddr - min_vm;
+            int pctab_overlaps_text = g_pctab_active &&
+                !(t_off + segs[text_seg_idx].mapped_size <= g_pctab_range_start ||
+                  t_off >= g_pctab_range_end);
+            if (!pctab_overlaps_text) {
+                int tprot = 0;
+                if (segs[text_seg_idx].initprot & VM_PROT_READ)    tprot |= PROT_READ;
+                if (segs[text_seg_idx].initprot & VM_PROT_WRITE)   tprot |= PROT_WRITE;
+                if (segs[text_seg_idx].initprot & VM_PROT_EXECUTE) tprot |= PROT_EXEC;
+                if (segs[text_seg_idx].flags & SG_READ_ONLY)       tprot &= ~PROT_WRITE;
+                if ((tprot & PROT_EXEC) && !(tprot & PROT_WRITE) &&
+                    mprotect((void *)segs[text_seg_idx].mapped_addr, segs[text_seg_idx].mapped_size, tprot) == 0) {
+                    text_prot_done = 1;
+                    uint8_t *ic_base = (uint8_t *)segs[text_seg_idx].mapped_addr;
+                    size_t ic_len = segs[text_seg_idx].mapped_size;
+                    if (segs[text_seg_idx].ic_end > segs[text_seg_idx].ic_start &&
+                        segs[text_seg_idx].ic_end <= segs[text_seg_idx].mapped_size) {
+                        ic_base += (size_t)segs[text_seg_idx].ic_start;
+                        ic_len = (size_t)(segs[text_seg_idx].ic_end - segs[text_seg_idx].ic_start);
+                    }
+                    size_t chunk_sz = 512u * 1024u;
+                    size_t off = 0;
+                    while (off < ic_len && dpool.nic < 64) {
+                        size_t take = ic_len - off;
+                        if (take > chunk_sz && dpool.nic + 1 < 64) take = chunk_sz;
+                        dpool.ic_chunks[dpool.nic].addr = ic_base + off;
+                        dpool.ic_chunks[dpool.nic].len = take;
+                        dpool.nic++;
+                        off += take;
+                    }
+                }
+            }
+        }
+
+        uint8_t *rebase_alloc = NULL, *bind_alloc = NULL, *lazy_alloc = NULL;
+        const uint8_t *rebase_buf = NULL;
+        int dyld_rc = 0;
         if (dyld_info.rebase_size > 0) {
-            uint8_t *alloc_buf = NULL;
-            const uint8_t *buf = locate_linkedit_slice(segs, nsegs, dyld_info.rebase_off, dyld_info.rebase_size, src, &alloc_buf);
-            int rc = buf ? apply_rebase_stream(buf, dyld_info.rebase_size, segs, nsegs, slide) : -1;
-            free(alloc_buf);
-            if (rc != 0) goto fail_unmap;
+            rebase_buf = locate_linkedit_slice(segs, nsegs, dyld_info.rebase_off, dyld_info.rebase_size, src, &rebase_alloc);
+            if (!rebase_buf) dyld_rc = -1;
         }
-        if (dyld_info.bind_size > 0) {
-            uint8_t *alloc_buf = NULL;
-            const uint8_t *buf = locate_linkedit_slice(segs, nsegs, dyld_info.bind_off, dyld_info.bind_size, src, &alloc_buf);
-            int rc = buf ? apply_bind_stream(buf, dyld_info.bind_size, 0, segs, nsegs, handles, ndylibs) : -1;
-            free(alloc_buf);
-            if (rc != 0) goto fail_unmap;
+        if (dyld_rc == 0 && dyld_info.bind_size > 0) {
+            dpool.bind_buf = locate_linkedit_slice(segs, nsegs, dyld_info.bind_off, dyld_info.bind_size, src, &bind_alloc);
+            dpool.bind_size = dyld_info.bind_size;
+            if (!dpool.bind_buf) dyld_rc = -1;
         }
-        if (dyld_info.lazy_bind_size > 0) {
-            uint8_t *alloc_buf = NULL;
-            const uint8_t *buf = locate_linkedit_slice(segs, nsegs, dyld_info.lazy_bind_off, dyld_info.lazy_bind_size, src, &alloc_buf);
-            int rc = buf ? apply_bind_stream(buf, dyld_info.lazy_bind_size, 1, segs, nsegs, handles, ndylibs) : -1;
-            free(alloc_buf);
-            if (rc != 0) goto fail_unmap;
+        if (dyld_rc == 0 && dyld_info.lazy_bind_size > 0) {
+            dpool.lazy_buf = locate_linkedit_slice(segs, nsegs, dyld_info.lazy_bind_off, dyld_info.lazy_bind_size, src, &lazy_alloc);
+            dpool.lazy_size = dyld_info.lazy_bind_size;
+            if (!dpool.lazy_buf) dyld_rc = -1;
+        }
+
+        if (dyld_rc == 0) {
+            int bg_tasks = ((dpool.bind_buf || dpool.lazy_buf) ? 1 : 0) + (dpool.nic > 0 ? ((dpool.nic > 4) ? 4 : dpool.nic) : 0);
+            if (bg_tasks > 5) bg_tasks = 5;
+            long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+            if (ncpu > 0 && bg_tasks >= (int)ncpu) bg_tasks = (int)ncpu - 1;
+            pthread_t threads[5];
+            int spawned[5];
+            int nw = 0;
+            if (bg_tasks > 0) {
+                pthread_attr_t pattr;
+                int has_pattr = (pthread_attr_init(&pattr) == 0);
+                if (has_pattr) {
+                    pthread_attr_set_qos_class_np(&pattr, QOS_CLASS_USER_INTERACTIVE, 0);
+                    pthread_attr_setstacksize(&pattr, 65536);
+                }
+                for (int i = 0; i < bg_tasks; i++) {
+                    spawned[i] = (pthread_create(&threads[i], has_pattr ? &pattr : NULL, dyld_info_worker, &dpool) == 0);
+                }
+                if (has_pattr) pthread_attr_destroy(&pattr);
+                nw = bg_tasks;
+            }
+            if (rebase_buf && apply_rebase_stream(rebase_buf, dyld_info.rebase_size, segs, nsegs, slide) != 0) {
+                dyld_rc = -1;
+            }
+            dyld_info_worker(&dpool);
+            for (int i = 0; i < nw; i++) {
+                if (spawned[i]) pthread_join(threads[i], NULL);
+            }
+            if (dpool.err) dyld_rc = -1;
+        }
+        free(rebase_alloc);
+        free(bind_alloc);
+        free(lazy_alloc);
+        if (dyld_rc != 0) goto fail_unmap;
+        if (!handles_ready) {
+            join_predl_async();
+            if (g_predl_job.failed) goto fail_unmap;
+            handles_ready = 1;
         }
     } else if (has_chained_fixups && chained_fixups.datasize > 0) {
+        if (!handles_ready) {
+            join_predl_async();
+            if (g_predl_job.failed) goto fail_unmap;
+            for (int i = 0; i < ndylibs; i++) handles[i] = g_predl_job.handles[i];
+            handles_ready = 1;
+        }
         /* Flip __TEXT to RX early so parallel fixup workers also run sys_icache_invalidate
          * in the same thread pool (zero extra pthread_create overhead). */
         void *ic_addr = NULL;
@@ -2365,10 +2663,12 @@ static int exec_macho_in_memory(
     _exit(126);
 
 fail_unmap:
+    join_predl_async();
     join_pctab_async();
     munmap(base, span);
     if (in_place) _exit(125);
 fail_cmds:
+    join_predl_async();
     join_pctab_async();
     free(cmds);
     return -1;

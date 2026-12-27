@@ -114,7 +114,11 @@ func main() {
 	}
 	rawLinux, err := goape.Extract(outPath, "linux/amd64")
 	if err != nil || !bytes.HasPrefix(rawLinux, []byte("\x7fELF")) {
-		t.Fatalf("goape.Extract linux/amd64 failed: err=%v prefix=%x", err, rawLinux[:min(4, len(rawLinux))])
+		n := 4
+		if len(rawLinux) < n {
+			n = len(rawLinux)
+		}
+		t.Fatalf("goape.Extract linux/amd64 failed: err=%v prefix=%x", err, rawLinux[:n])
 	}
 	zfs, err := goape.OpenZipFile(outPath)
 	if err != nil {

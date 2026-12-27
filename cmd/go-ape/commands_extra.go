@@ -163,7 +163,7 @@ func runDoctor(args []string) error {
 		out, _ := exec.Command(p, "version").CombinedOutput()
 		add("go", "ok", strings.TrimSpace(string(out)), "")
 	} else {
-		add("go", "warn", "not found on PATH", "Install Go 1.22+ from https://go.dev/dl/")
+		add("go", "warn", "not found on PATH", "Install Go 1.18+ from https://go.dev/dl/")
 	}
 
 	// 2. TinyGo (optional)

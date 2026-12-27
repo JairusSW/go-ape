@@ -36,6 +36,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -607,8 +608,8 @@ func compressPreparedPayloads(prepared []preparedUnixPayload, prefix []byte, win
 		compLevel = 3
 	}
 	if lowMemory {
-		capeLowMemCount.Add(1)
-		defer capeLowMemCount.Add(-1)
+		atomic.AddInt32(&capeLowMemCount, 1)
+		defer atomic.AddInt32(&capeLowMemCount, -1)
 	}
 	var peDict []byte
 	if winArch != "" && int64(peRawBase) < peSize && peSize <= int64(len(prefix)) {

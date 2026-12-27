@@ -288,10 +288,11 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		args = append(args, "-o", binPath)
 		args = append(args, pkgs...)
 	} else {
-		if !hasFlag(opts.GoFlags, "-buildvcs") && !hasFlag(targetFlags, "-buildvcs") {
+		goMinor := detectGoMinor(ctx, toolPath)
+		if goMinor >= 18 && !hasFlag(opts.GoFlags, "-buildvcs") && !hasFlag(targetFlags, "-buildvcs") {
 			args = append(args, "-buildvcs=false")
 		}
-		if (!opts.DisableTrimPath || opts.Reproducible) && !hasFlag(opts.GoFlags, "-trimpath") && !hasFlag(targetFlags, "-trimpath") {
+		if goMinor >= 13 && (!opts.DisableTrimPath || opts.Reproducible) && !hasFlag(opts.GoFlags, "-trimpath") && !hasFlag(targetFlags, "-trimpath") {
 			args = append(args, "-trimpath")
 		}
 		allFlags := append(append([]string(nil), opts.GoFlags...), targetFlags...)
@@ -460,7 +461,8 @@ func enabledFlag(flags []string, flag string) bool {
 		if flags[i] == flag {
 			return true
 		}
-		if value, ok := strings.CutPrefix(flags[i], flag+"="); ok {
+		if strings.HasPrefix(flags[i], flag+"=") {
+			value := strings.TrimPrefix(flags[i], flag+"=")
 			enabled, err := strconv.ParseBool(value)
 			return err == nil && enabled
 		}
@@ -535,6 +537,61 @@ func mergeEnv(base []string, overrides []string) []string {
 		env = append(env, kv)
 	}
 	return append(env, overrides...)
+}
+
+var goMinorCache sync.Map // toolPath -> int
+
+// detectGoMinor returns the Go 1.X minor version of toolPath (or 99 if unknown/Go 2+).
+func detectGoMinor(ctx context.Context, toolPath string) int {
+	if v, ok := goMinorCache.Load(toolPath); ok {
+		return v.(int)
+	}
+	minor := 99
+	out, err := exec.CommandContext(ctx, toolPath, "version").Output()
+	if err == nil {
+		if m, ok := parseGoMinorVersion(string(out)); ok {
+			minor = m
+		}
+	}
+	goMinorCache.Store(toolPath, minor)
+	return minor
+}
+
+func parseGoMinorVersion(s string) (int, bool) {
+	for _, field := range strings.Fields(s) {
+		if !strings.HasPrefix(field, "go") {
+			continue
+		}
+		ver := strings.TrimPrefix(field, "go")
+		dot := strings.IndexByte(ver, '.')
+		if dot <= 0 {
+			continue
+		}
+		maj, err := strconv.Atoi(ver[:dot])
+		if err != nil {
+			continue
+		}
+		if maj >= 2 {
+			return 99, true
+		}
+		if maj != 1 {
+			continue
+		}
+		rest := ver[dot+1:]
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			continue
+		}
+		min, err := strconv.Atoi(rest[:end])
+		if err != nil {
+			continue
+		}
+		return min, true
+	}
+	return 0, false
 }
 
 // CheckToolchain verifies that go (and tinygo if requested) is available on PATH.

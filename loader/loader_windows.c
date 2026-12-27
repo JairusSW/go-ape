@@ -309,7 +309,8 @@ static int init_win_api(struct win_api *api) {
 }
 
 #ifdef GOAPE_USE_CAPE
-#define MAX_ZSTD_THREADS 16
+#define MAX_ZSTD_THREADS 32
+#define MAX_CAPE_WORKERS 16
 #else
 #define MAX_ZSTD_THREADS 4
 #endif
@@ -407,6 +408,67 @@ static DWORD zstd_frame_worker(LPVOID arg) {
     return 0;
 }
 
+#ifdef GOAPE_USE_CAPE
+struct win_cape_pool {
+    struct zstd_frame_job *jobs;
+    const int             *indices;
+    int                    count;
+    int                    next_idx;
+};
+
+struct win_cape_warg {
+    struct win_cape_pool    *pool;
+    struct goape_cape_state *st;
+};
+
+static DWORD win_cape_pool_worker(LPVOID arg) {
+    struct win_cape_warg *wa = (struct win_cape_warg *)arg;
+    struct win_cape_pool *pool = wa->pool;
+    for (;;) {
+        int pos = __atomic_fetch_add(&pool->next_idx, 1, __ATOMIC_RELAXED);
+        if (pos >= pool->count) break;
+        int idx = pool->indices ? pool->indices[pos] : pos;
+        pool->jobs[idx].cape_st = wa->st;
+        zstd_frame_worker(&pool->jobs[idx]);
+    }
+    return 0;
+}
+
+static void run_cape_pool_win(
+    const struct win_api *api,
+    struct zstd_frame_job *jobs, const int *indices, int count,
+    struct goape_cape_state *states
+) {
+    int nworkers = (count < MAX_CAPE_WORKERS) ? count : MAX_CAPE_WORKERS;
+    if (nworkers < 1) return;
+    struct win_cape_pool pool;
+    pool.jobs = jobs;
+    pool.indices = indices;
+    pool.count = count;
+    pool.next_idx = 0;
+    struct win_cape_warg wargs[MAX_CAPE_WORKERS];
+    for (int i = 0; i < nworkers; i++) {
+        wargs[i].pool = &pool;
+        wargs[i].st = &states[i];
+    }
+    if (nworkers == 1 || !api->CreateThread || !api->WaitForMultipleObjects) {
+        win_cape_pool_worker(&wargs[0]);
+        return;
+    }
+    HANDLE threads[MAX_CAPE_WORKERS];
+    DWORD nthreads = 0;
+    for (int i = 1; i < nworkers; i++) {
+        HANDLE h = api->CreateThread(NULL, 65536, win_cape_pool_worker, &wargs[i], 0, NULL);
+        if (h) threads[nthreads++] = h;
+    }
+    win_cape_pool_worker(&wargs[0]);
+    if (nthreads > 0) {
+        api->WaitForMultipleObjects(nthreads, threads, 1, INFINITE);
+        for (DWORD i = 0; i < nthreads; i++) api->CloseHandle(threads[i]);
+    }
+}
+#endif
+
 static int decompress_zstd_win(
     const struct win_api *api,
     uint8_t *out, size_t out_len,
@@ -479,8 +541,9 @@ static int decompress_zstd_win(
     if (nf == 0 || nf > MAX_ZSTD_THREADS) return -1;
     size_t data_off = GOAPE_CAPE_HDR_SIZE + (size_t)nf * GOAPE_CAPE_ENT_SIZE;
     if (data_off > src_len) return -1;
+    uint32_t cap_need = (nf < MAX_CAPE_WORKERS) ? nf : MAX_CAPE_WORKERS;
     struct goape_cape_state *cape_states = (struct goape_cape_state *)api->VirtualAlloc(
-        NULL, (size_t)nf * sizeof(struct goape_cape_state), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
+        NULL, (size_t)cap_need * sizeof(struct goape_cape_state), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE
     );
     if (!cape_states) return -1;
     int has_wave2 = 0;
@@ -506,7 +569,7 @@ static int decompress_zstd_win(
         jobs[i].dict_len = dict_len;
         jobs[i].bcj_kind = bcj_kind;
         jobs[i].exdiff = exdiff;
-        jobs[i].cape_st = &cape_states[i];
+        jobs[i].cape_st = NULL;
         jobs[i].ex_out_off = aux;
         jobs[i].ex_out_len = 0;
         jobs[i].ex_fused = 0;
@@ -602,6 +665,9 @@ static int decompress_zstd_win(
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = exbuf + jobs[i].dst_off;
         }
+#ifdef GOAPE_USE_CAPE
+        run_cape_pool_win(api, jobs, NULL, nframes, cape_states);
+#else
         if (nframes == 1 || !api->CreateThread || !api->WaitForMultipleObjects) {
             for (int i = 0; i < nframes; i++) zstd_frame_worker(&jobs[i]);
         } else {
@@ -618,6 +684,7 @@ static int decompress_zstd_win(
                 for (DWORD i = 0; i < nthreads; i++) api->CloseHandle(threads[i]);
             }
         }
+#endif
         int all_ok = 1;
         for (int i = 0; i < nframes; i++) {
             if (!jobs[i].ok) { all_ok = 0; break; }
@@ -646,24 +713,6 @@ static int decompress_zstd_win(
         for (int i = 0; i < nframes; i++) {
             jobs[i].dst = out + jobs[i].dst_off;
         }
-        if (nframes == 1 || !api->CreateThread || !api->WaitForMultipleObjects) {
-            int ok = 1;
-            for (int i = 0; i < nframes; i++) {
-                zstd_frame_worker(&jobs[i]);
-                if (!jobs[i].ok) { ok = 0; break; }
-            }
-#ifdef GOAPE_USE_CAPE
-            if (ok && has_wave2 && bcj_kind != GOAPE_BCJ_NONE) {
-                for (int i = 0; i < nframes; i++) {
-                    if (jobs[i].wave_dict_end == 0 && jobs[i].dst_len > 0) {
-                        goape_bcj_decode_isa_at(jobs[i].dst, jobs[i].dst_len, jobs[i].dst_off, bcj_kind);
-                    }
-                }
-            }
-            api->VirtualFree(cape_states, 0, MEM_RELEASE);
-#endif
-            return ok ? 0 : -1;
-        }
 #ifdef GOAPE_USE_CAPE
         if (has_wave2) {
             int ok = 1;
@@ -676,18 +725,7 @@ static int decompress_zstd_win(
                     }
                 }
                 if (wn == 0) continue;
-                HANDLE threads[MAX_ZSTD_THREADS];
-                DWORD nthreads = 0;
-                for (int k = 1; k < wn; k++) {
-                    HANDLE h = api->CreateThread(NULL, 65536, zstd_frame_worker, &jobs[wlist[k]], 0, NULL);
-                    if (h) threads[nthreads++] = h;
-                    else zstd_frame_worker(&jobs[wlist[k]]);
-                }
-                zstd_frame_worker(&jobs[wlist[0]]);
-                if (nthreads > 0) {
-                    api->WaitForMultipleObjects(nthreads, threads, 1, INFINITE);
-                    for (DWORD k = 0; k < nthreads; k++) api->CloseHandle(threads[k]);
-                }
+                run_cape_pool_win(api, jobs, wlist, wn, cape_states);
                 for (int k = 0; k < wn; k++) {
                     if (!jobs[wlist[k]].ok) { ok = 0; break; }
                 }
@@ -702,7 +740,22 @@ static int decompress_zstd_win(
             api->VirtualFree(cape_states, 0, MEM_RELEASE);
             return ok ? 0 : -1;
         }
-#endif
+        run_cape_pool_win(api, jobs, NULL, nframes, cape_states);
+        int ok = 1;
+        for (int i = 0; i < nframes; i++) {
+            if (!jobs[i].ok) { ok = 0; break; }
+        }
+        api->VirtualFree(cape_states, 0, MEM_RELEASE);
+        return ok ? 0 : -1;
+#else
+        if (nframes == 1 || !api->CreateThread || !api->WaitForMultipleObjects) {
+            int ok = 1;
+            for (int i = 0; i < nframes; i++) {
+                zstd_frame_worker(&jobs[i]);
+                if (!jobs[i].ok) { ok = 0; break; }
+            }
+            return ok ? 0 : -1;
+        }
         HANDLE threads[MAX_ZSTD_THREADS];
         DWORD nthreads = 0;
         for (int i = 1; i < nframes; i++) {
@@ -724,10 +777,8 @@ static int decompress_zstd_win(
         for (int i = 0; i < nframes; i++) {
             if (!jobs[i].ok) { ok = 0; break; }
         }
-#ifdef GOAPE_USE_CAPE
-        api->VirtualFree(cape_states, 0, MEM_RELEASE);
-#endif
         return ok ? 0 : -1;
+#endif
     }
 
 #ifdef GOAPE_USE_CAPE

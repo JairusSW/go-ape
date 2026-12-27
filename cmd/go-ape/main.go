@@ -157,7 +157,7 @@ func printUsage(w *os.File) {
 
 func runBuild(args []string) error {
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(290 << 20)
+		setMemoryLimit(290 << 20)
 	}
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50)
@@ -431,7 +431,7 @@ func runBuild(args []string) error {
 
 	if lowMemory {
 		if os.Getenv("GOMEMLIMIT") == "" {
-			debug.SetMemoryLimit(160 << 20)
+			setMemoryLimit(160 << 20)
 		}
 		if os.Getenv("GOGC") == "" {
 			debug.SetGCPercent(25)
@@ -540,7 +540,7 @@ func warnLinuxBinfmtMZConflict(outPath string) {
 
 func runPack(args []string) error {
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(290 << 20)
+		setMemoryLimit(290 << 20)
 	}
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(50)
@@ -744,7 +744,7 @@ func runPack(args []string) error {
 	}
 	if lowMemory {
 		if os.Getenv("GOMEMLIMIT") == "" {
-			debug.SetMemoryLimit(160 << 20)
+			setMemoryLimit(160 << 20)
 		}
 		if os.Getenv("GOGC") == "" {
 			debug.SetGCPercent(25)
