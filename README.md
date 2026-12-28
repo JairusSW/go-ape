@@ -46,7 +46,7 @@ Recommended installers — all install into `~/.go-ape/bin` (or `%USERPROFILE%\.
 ```sh
 curl -fsSL https://go-ape.jairus.dev/install.sh | sh
 # Pin a specific version:
-curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh
+curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.1 sh
 ```
 
 **Windows (PowerShell)** (`irm`, no Go required):
@@ -54,7 +54,7 @@ curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh
 ```powershell
 irm https://go-ape.jairus.dev/install.ps1 | iex
 # Pin a specific version:
-$env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
+$env:GOAPE_VERSION="v0.5.1"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```
 
 **With Go (`go run`)**:
@@ -62,7 +62,7 @@ $env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex
 ```sh
 go run github.com/JairusSW/go-ape/cmd/go-ape@latest install
 # Pin a specific version:
-go run github.com/JairusSW/go-ape/cmd/go-ape@v0.5.0 install
+go run github.com/JairusSW/go-ape/cmd/go-ape@v0.5.1 install
 ```
 
 **Manual / `go install`** (binary-only into `$GOPATH/bin`, or grab a pre-built archive / universal `go-ape.com` from [GitHub Releases](https://github.com/JairusSW/go-ape/releases)):

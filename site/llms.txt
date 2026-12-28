@@ -35,8 +35,8 @@ All 28 targets fit alongside Windows in a single `.com` via an automatic two-sta
 
 ## Install and Use the CLI
 
-- macOS and Linux (recommended, adds `~/.go-ape/bin` to `PATH` and pre-warms loader): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh`)
-- Windows PowerShell (recommended, adds `%USERPROFILE%\.go-ape\bin` to `PATH`): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.5.0"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
+- macOS and Linux (recommended, adds `~/.go-ape/bin` to `PATH` and pre-warms loader): `curl -fsSL https://go-ape.jairus.dev/install.sh | sh` (pin version with `curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.1 sh`)
+- Windows PowerShell (recommended, adds `%USERPROFILE%\.go-ape\bin` to `PATH`): `irm https://go-ape.jairus.dev/install.ps1 | iex` (pin version with `$env:GOAPE_VERSION="v0.5.1"; irm https://go-ape.jairus.dev/install.ps1 | iex`)
 - With Go (recommended, same setup as native installers): `go run github.com/JairusSW/go-ape/cmd/go-ape@latest install`
 - Manual / `go install` (binary-only into `$GOPATH/bin`): `go install github.com/JairusSW/go-ape/cmd/go-ape@latest`
 - Build, verify, inspect, diff, SBOM, and benchmark: `go-ape build --reproducible --json -o app.com ./cmd/app`, `go-ape verify app.com`, `go-ape inspect --tree app.com`, `go-ape diff old.com new.com`, `go-ape sbom app.com`, `go-ape bench app.com`, `go-ape run .`.

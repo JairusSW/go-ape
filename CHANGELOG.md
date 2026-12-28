@@ -2,6 +2,21 @@
 
 Notable user-facing changes to `go-ape` are recorded here.
 
+## [0.5.1] - 2026-12-28
+
+### Fixed
+
+- **`os.Executable()` now resolves to the `.com` file path out of the box on Linux, macOS, FreeBSD, OpenBSD, and NetBSD** ([#3](https://github.com/JairusSW/go-ape/issues/3)): Linux/FreeBSD loaders (`4c`) and the POSIX shell fallback pass a PID-scoped `GOAPE_EXE=<pid>:<abs_path>` (cleared before `main()`), macOS resolves relative `self_path` via `getcwd()` in `apple[0]`, and `go-ape build` applies a deterministic cached stdlib `-overlay` so `os.Executable()` → `filepath.EvalSymlinks()` → `filepath.Dir()` works identically across Windows, macOS, Linux, and BSD without `--auto-assimilate`.
+- **Two-stage overflow stub + `--asset`**: Fixed `.go-ape/stub.sh` local header offset calculation in `ape/zip.go` when combined with embedded assets.
+
+### Performance
+
+- **Near-native startup with `4c` fast-loaders**: Added background async `dlopen()` (`predl_async_worker`), a unified parallel `LC_DYLD_INFO_ONLY` pool (`mprotect` + parallel `sys_icache_invalidate` + fast 1-pass Go rebase + concurrent `bind`), `MAX_CAPE_WORKERS=16` dynamic work-stealing across macOS/Linux/Windows CAPE loaders, and `-O2` across all CAPE loaders — cutting 10–50 MiB startup to `13.4 ms` (`+3.4 ms` over native, `3.5 ms` faster than `zstd`) and 0–10 MiB to `5.7 ms` (`+1.9 ms` over native).
+
+### Changed
+
+- **Lowered minimum Go version to Go 1.18** (`go.mod` + `klauspost/compress v1.17.2`) with zero lost features or breaking changes, and added automatic Go toolchain version detection in `builder` so `go-ape build` compiles target programs all the way back to **Go 1.10+**.
+
 ## [0.5.0] - 2026-12-25
 
 ### Added

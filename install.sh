@@ -2,10 +2,10 @@
 # go-ape installer bootstrap (inspired by wago).
 #
 #   curl -fsSL https://go-ape.jairus.dev/install.sh | sh
-#   curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.0 sh
+#   curl -fsSL https://go-ape.jairus.dev/install.sh | GOAPE_VERSION=v0.5.1 sh
 #
 # Environment variables:
-#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.5.0)
+#   GOAPE_VERSION       Version tag to install (default: latest; e.g. v0.5.1)
 #   GOAPE_INSTALL_DIR   Install directory (default: $HOME/.go-ape/bin)
 #   GOAPE_NO_PATH       Set to 1 to skip editing shell rc files
 #   GOAPE_NO_LOADER     Set to 1 to skip pre-warming the native fast-loader
