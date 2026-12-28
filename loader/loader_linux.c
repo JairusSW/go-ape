@@ -135,10 +135,12 @@ typedef struct {
 #define SYS_munmap       11
 #define SYS_pread64      17
 #define SYS_mremap       25
+#define SYS_getpid       39
 #define SYS_sendfile     40
 #define SYS_clone        56
 #define SYS_execve       59
 #define SYS_exit         60
+#define SYS_getcwd       79
 #define SYS_umask        95
 #define SYS_futex        202
 #define SYS_exit_group   231
@@ -148,6 +150,11 @@ typedef struct {
 #define SYS_memfd_create 319
 #define SYS_execveat     322
 
+static inline long sys0(long n) {
+    long r;
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n) : "rcx", "r11", "memory");
+    return r;
+}
 static inline long sys1(long n, long a1) {
     long r;
     __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a1) : "rcx", "r11", "memory");
@@ -229,6 +236,7 @@ static long spawn_thread(void (*fn)(void *), void *arg, uint8_t *stack_top, int 
 #elif defined(__aarch64__)
 #define TARGET_KEY       "#z:la "
 #define HOST_EM          183
+#define SYS_getcwd       17
 #define SYS_unlinkat     35
 #define SYS_faccessat    48
 #define SYS_openat       56
@@ -241,6 +249,7 @@ static long spawn_thread(void (*fn)(void *), void *arg, uint8_t *stack_top, int 
 #define SYS_exit_group   94
 #define SYS_futex        98
 #define SYS_umask        166
+#define SYS_getpid       172
 #define SYS_munmap       215
 #define SYS_mremap       216
 #define SYS_clone        220
@@ -250,6 +259,12 @@ static long spawn_thread(void (*fn)(void *), void *arg, uint8_t *stack_top, int 
 #define SYS_memfd_create 279
 #define SYS_execveat     281
 
+static inline long sys0(long n) {
+    register long x8 __asm__("x8") = n;
+    register long x0 __asm__("x0");
+    __asm__ volatile("svc #0" : "=r"(x0) : "r"(x8) : "memory");
+    return x0;
+}
 static inline long sys1(long n, long a1) {
     register long x8 __asm__("x8") = n;
     register long x0 __asm__("x0") = a1;
@@ -1028,6 +1043,44 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
  * Otherwise maps PT_LOAD segments zero-copy directly from sfd at [off, off+len).
  * Never returns on success; returns cleanly without mapping if ELF requires kernel/ld.so.
  */
+static char g_goape_exe_env[4200];
+
+static void build_goape_exe_env(const char *self_path) {
+    g_goape_exe_env[0] = '\0';
+    if (!self_path || !self_path[0]) return;
+    long pid = sys0(SYS_getpid);
+    if (pid <= 0) return;
+    char *p = g_goape_exe_env;
+    char *end = g_goape_exe_env + sizeof(g_goape_exe_env) - 1;
+    const char *pfx = "GOAPE_EXE=";
+    while (*pfx && p < end) *p++ = *pfx++;
+    char dbuf[24];
+    int dn = 0;
+    uint64_t u = (uint64_t)pid;
+    while (u > 0 && dn < (int)sizeof(dbuf)) {
+        dbuf[dn++] = (char)('0' + (u % 10));
+        u /= 10;
+    }
+    while (dn > 0 && p < end) *p++ = dbuf[--dn];
+    if (p >= end) { g_goape_exe_env[0] = '\0'; return; }
+    *p++ = ':';
+    if (self_path[0] != '/') {
+        char cwd[2048];
+        long cr = sys2(SYS_getcwd, (long)cwd, (long)sizeof(cwd));
+        if (cr > 1 && cwd[0] == '/') {
+            size_t cl = goape_strlen(cwd);
+            if (p + cl + 1 >= end) { g_goape_exe_env[0] = '\0'; return; }
+            memcpy(p, cwd, cl);
+            p += cl;
+            if (cl > 0 && p[-1] != '/') *p++ = '/';
+        }
+    }
+    size_t sl = goape_strlen(self_path);
+    if (p + sl >= end) { g_goape_exe_env[0] = '\0'; return; }
+    memcpy(p, self_path, sl);
+    p[sl] = '\0';
+}
+
 static void try_exec_elf_in_memory(
     long sfd, uint64_t off, const uint8_t *mem_buf, uint64_t len,
     long *sp, int arg_shift, const char *self_path, char *orig_argv0
@@ -1214,8 +1267,26 @@ static void try_exec_elf_in_memory(
     }
     aux_end += 2;
 
+    build_goape_exe_env(self_path);
     long *new_sp;
-    if (arg_shift == 4) {
+    if (g_goape_exe_env[0] != '\0' && (arg_shift == 4 || arg_shift == 1)) {
+        new_sp = (arg_shift == 4) ? (sp + 2) : sp;
+        new_sp[0] = argc - arg_shift;
+        new_sp[1] = (long)orig_argv0;
+        long *dst = new_sp + 2;
+        long *src = sp + 1 + arg_shift + 1;
+        /* Copy remaining user argv + NULL */
+        while (src < envp) *dst++ = *src++;
+        /* Copy envp pointers (excluding terminating NULL) */
+        while (*src != 0) *dst++ = *src++;
+        *dst++ = (long)g_goape_exe_env;
+        *dst++ = 0;
+        src++; /* skip original envp NULL */
+        /* Copy auxv if shifted (arg_shift == 4: dst == auxv - 1 < src) */
+        if (dst != src) {
+            while (src < aux_end) *dst++ = *src++;
+        }
+    } else if (arg_shift == 4) {
         /* Exact 32-byte shift: sp+4 is 16-byte aligned and user_args already sit at sp[6..]! */
         new_sp = sp + 4;
         new_sp[0] = argc - 4;
@@ -1437,7 +1508,21 @@ static __attribute__((used, noinline)) void loader_main(long *sp) {
     }
     sys1(SYS_close, sfd);
 
-    sys5(SYS_execveat, mfd, (long)"", (long)child_argv, (long)envp, AT_EMPTY_PATH);
+    build_goape_exe_env(self_path);
+    char **exec_envp = envp;
+    char *env_buf[512];
+    if (g_goape_exe_env[0] != '\0') {
+        size_t ec = 0;
+        while (envp[ec] != 0) ec++;
+        if (ec + 2 <= 512) {
+            for (size_t i = 0; i < ec; i++) env_buf[i] = envp[i];
+            env_buf[ec] = g_goape_exe_env;
+            env_buf[ec + 1] = 0;
+            exec_envp = env_buf;
+        }
+    }
+
+    sys5(SYS_execveat, mfd, (long)"", (long)child_argv, (long)exec_envp, AT_EMPTY_PATH);
     sys1(SYS_exit_group, 125);
 }
 

@@ -253,14 +253,10 @@ func appendZipOverlay(buf *bytes.Buffer, baseOffset int64, prepared []preparedUn
 		stub.assetOffset = int64(localHeaderStart + 30 + nameLen + extraLen)
 	}
 
-	if err := writeAssets(zw, sorted, fixedTime); err != nil {
-		_ = zw.Close()
-		return err
-	}
-
 	if stub.overflowMode {
 		// All payload, loader, and asset offsets are now finalized; store the deferred
-		// POSIX shell body in .go-ape/stub.sh (512-byte aligned) for the inline trampoline.
+		// POSIX shell body in .go-ape/stub.sh (512-byte aligned) BEFORE writeAssets
+		// (CreateHeader leaves a pending 16-byte data descriptor until the next Create*).
 		stub.entries = makeStubEntries(prepared)
 		body, err := renderStubOverflowBody(*stub)
 		if err != nil {
@@ -306,6 +302,11 @@ func appendZipOverlay(buf *bytes.Buffer, baseOffset int64, prepared []preparedUn
 		extraLen := int(binary.LittleEndian.Uint16(raw[localHeaderStart+28 : localHeaderStart+30]))
 		stub.overflowOffset = int64(localHeaderStart + 30 + nameLen + extraLen)
 		stub.overflowBlocks = int64(len(body) / zipLoaderAlign)
+	}
+
+	if err := writeAssets(zw, sorted, fixedTime); err != nil {
+		_ = zw.Close()
+		return err
 	}
 
 	// Write manifest JSON last so it contains all finalized offsets.

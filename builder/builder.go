@@ -295,6 +295,11 @@ func compileTarget(ctx context.Context, toolPath, binPath string, t ape.Target, 
 		if goMinor >= 13 && (!opts.DisableTrimPath || opts.Reproducible) && !hasFlag(opts.GoFlags, "-trimpath") && !hasFlag(targetFlags, "-trimpath") {
 			args = append(args, "-trimpath")
 		}
+		if goMinor >= 16 && !hasFlag(opts.GoFlags, "-overlay") && !hasFlag(targetFlags, "-overlay") {
+			if ov := prepareExecutableOverlay(ctx, toolPath, t.OS); ov != "" {
+				args = append(args, "-overlay="+ov)
+			}
+		}
 		allFlags := append(append([]string(nil), opts.GoFlags...), targetFlags...)
 		// The Go command accepts -C only before its other build flags.
 		for i, f := range allFlags {

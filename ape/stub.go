@@ -316,7 +316,7 @@ func renderStub(cfg stubConfig) ([]byte, error) {
 	}
 
 	// 4. Zero-fork fast path: resolve self path ($s) & cache dir ($c) and immediately exec
-	// the shared native fast-loader ($L = $c/.go-ape-ldr-4b) without even forking `uname`.
+	// the shared native fast-loader ($L = $c/.go-ape-ldr-4c) without even forking `uname`.
 	// Omitted for pure gzip builds so cold gzip binaries never hit exec-then-125 when a
 	// shared loader is already installed on the host.
 	b.WriteString("s=$0;case $s in */*);;*)s=$(command -v -- \"$s\" 2>/dev/null)||s=./$s;;esac\n")
@@ -606,7 +606,7 @@ func renderStubBody(cfg stubConfig, unixOnly bool, ldrVer string) ([]byte, error
 	// Pure POSIX shell fallback (only emitted when non-Zstd targets exist).
 	if hasNonZstd {
 		b.WriteString("t=$c/p-$h/${s##*/};[ -x \"$t\" ]||{ mkdir -p -- \"${t%/*}\"&&_x \"$t.$$\"&&mv -f -- \"$t.$$\" \"$t\"||{ rm -f -- \"$t.$$\";exit 126;};}\n")
-		b.WriteString("export GOAPE_SOURCE=\"$s\" GOAPE_PAYLOAD=\"$t\"\n")
+		b.WriteString("case $s in /*)gp=$s;;*)gp=$PWD/$s;;esac;export GOAPE_SOURCE=\"$s\" GOAPE_PAYLOAD=\"$t\" GOAPE_EXE=\"$$:$gp\"\n")
 		b.WriteString("[ \"${BASH_VERSION:-}${ZSH_VERSION:-}${KSH_VERSION:-}\" ]&&exec -a \"$0\" \"$t\" \"$@\";exec \"$t\" \"$@\"\n")
 	}
 	b.WriteString("exit 127\n")

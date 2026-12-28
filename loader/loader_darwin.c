@@ -33,6 +33,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <libkern/OSCacheControl.h>
 #include <mach-o/fixup-chains.h>
 #include <mach-o/loader.h>
@@ -2614,7 +2615,17 @@ static int exec_macho_in_memory(
     if (environ) {
         while (environ[envc] != NULL) envc++;
     }
-    size_t ep_len = strlen("executable_path=") + strlen(self_path) + 1;
+    char abs_self[PATH_MAX];
+    const char *exec_path = self_path;
+    if (self_path[0] != '/') {
+        char cwd_buf[PATH_MAX];
+        if (getcwd(cwd_buf, sizeof(cwd_buf)) != NULL &&
+            snprintf(abs_self, sizeof(abs_self), "%s/%s", cwd_buf, self_path) < (int)sizeof(abs_self)) {
+            exec_path = abs_self;
+        }
+    }
+    size_t exec_path_len = strlen(exec_path);
+    size_t ep_len = strlen("executable_path=") + exec_path_len + 1;
     char *ep_str = malloc(ep_len);
     size_t total_ptrs = (size_t)child_argc + 1 + envc + 1 + 1 + 1;
     char **vec = malloc(total_ptrs * sizeof(char *));
@@ -2624,7 +2635,7 @@ static int exec_macho_in_memory(
         goto fail_unmap;
     }
     memcpy(ep_str, "executable_path=", 16);
-    memcpy(ep_str + 16, self_path, strlen(self_path) + 1);
+    memcpy(ep_str + 16, exec_path, exec_path_len + 1);
 
     size_t idx = 0;
     for (int i = 0; i < child_argc; i++) vec[idx++] = child_argv[i];

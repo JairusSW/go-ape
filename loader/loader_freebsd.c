@@ -75,10 +75,12 @@
 #define SYS_write      4
 #define SYS_close      6
 #define SYS_unlink     10
+#define SYS_getpid     20
 #define SYS_execve     59
 #define SYS_umask      60
 #define SYS_munmap     73
 #define SYS_mprotect   74
+#define SYS___getcwd   326
 #define SYS_faccessat  466
 #define SYS_pread      475
 #define SYS_mmap       477
@@ -580,6 +582,43 @@ static uint8_t *decompress_zstd(long sfd, uint64_t file_size, const struct goape
     return out;
 }
 
+static char g_goape_exe_env[4200];
+
+static void build_goape_exe_env_fb(const char *self_path) {
+    g_goape_exe_env[0] = '\0';
+    if (!self_path || !self_path[0]) return;
+    long pid = sys1(SYS_getpid, 0);
+    if (pid <= 0) return;
+    char *p = g_goape_exe_env;
+    char *end = g_goape_exe_env + sizeof(g_goape_exe_env) - 1;
+    const char *pfx = "GOAPE_EXE=";
+    while (*pfx && p < end) *p++ = *pfx++;
+    char dbuf[24];
+    int dn = 0;
+    uint64_t u = (uint64_t)pid;
+    while (u > 0 && dn < (int)sizeof(dbuf)) {
+        dbuf[dn++] = (char)('0' + (u % 10));
+        u /= 10;
+    }
+    while (dn > 0 && p < end) *p++ = dbuf[--dn];
+    if (p >= end) { g_goape_exe_env[0] = '\0'; return; }
+    *p++ = ':';
+    if (self_path[0] != '/') {
+        char cwd[2048];
+        if (sys2(SYS___getcwd, (long)cwd, (long)sizeof(cwd)) == 0 && cwd[0] == '/') {
+            size_t cl = goape_strlen(cwd);
+            if (p + cl + 1 >= end) { g_goape_exe_env[0] = '\0'; return; }
+            memcpy(p, cwd, cl);
+            p += cl;
+            if (cl > 0 && p[-1] != '/') *p++ = '/';
+        }
+    }
+    size_t sl = goape_strlen(self_path);
+    if (p + sl >= end) { g_goape_exe_env[0] = '\0'; return; }
+    memcpy(p, self_path, sl);
+    p[sl] = '\0';
+}
+
 static void try_exec_elf_in_memory(
     long sfd, uint64_t off, const uint8_t *mem_buf, uint64_t len,
     long *sp, int arg_shift, const char *self_path, char *orig_argv0
@@ -723,8 +762,23 @@ static void try_exec_elf_in_memory(
     }
     aux_end += 2;
 
+    build_goape_exe_env_fb(self_path);
     long *new_sp;
-    if (arg_shift == 4) {
+    if (g_goape_exe_env[0] != '\0' && (arg_shift == 4 || arg_shift == 1)) {
+        new_sp = (arg_shift == 4) ? (sp + 2) : sp;
+        new_sp[0] = argc - arg_shift;
+        new_sp[1] = (long)orig_argv0;
+        long *dst = new_sp + 2;
+        long *src = sp + 1 + arg_shift + 1;
+        while (src < envp) *dst++ = *src++;
+        while (*src != 0) *dst++ = *src++;
+        *dst++ = (long)g_goape_exe_env;
+        *dst++ = 0;
+        src++;
+        if (dst != src) {
+            while (src < aux_end) *dst++ = *src++;
+        }
+    } else if (arg_shift == 4) {
         new_sp = sp + 4;
         new_sp[0] = argc - 4;
         new_sp[1] = (long)orig_argv0;

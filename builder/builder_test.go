@@ -10,6 +10,7 @@ package builder
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -419,5 +420,77 @@ func TestParseGoMinorVersion(t *testing.T) {
 		if ok != tc.ok || got != tc.want {
 			t.Errorf("parseGoMinorVersion(%q) = (%d, %v), want (%d, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
+	}
+}
+
+func TestBuildExecutablePathMatchesCOM(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not found")
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("host execution test for darwin/linux")
+	}
+	dir := t.TempDir()
+	src := `package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	p, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	p, err = filepath.EvalSymlinks(p)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("dir=%s env=%q\n", filepath.Dir(p), os.Getenv("GOAPE_EXE"))
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/exetest\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outDir := filepath.Join(dir, "run")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(outDir, "hello.com")
+	if _, err := Build(context.Background(), Options{
+		Dir:    dir,
+		Output: outPath,
+		Targets: []ape.Target{
+			{OS: "windows", Arch: "amd64"},
+			{OS: runtime.GOOS, Arch: runtime.GOARCH},
+		},
+		Env: []string{"GOWORK=off"},
+		PackOptions: ape.Options{
+			Compression:      ape.CompressionCape,
+			CompressionLevel: 1,
+		},
+	}); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	wantDir, err := filepath.EvalSymlinks(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheDir := filepath.Join(dir, "cache")
+	cmd := exec.Command("/bin/sh", "./hello.com")
+	cmd.Dir = outDir
+	cmd.Env = append(os.Environ(), "GOAPE_CACHE_DIR="+cacheDir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run ./hello.com: %v\n%s", err, out)
+	}
+	want := fmt.Sprintf("dir=%s env=\"\"", wantDir)
+	if strings.TrimSpace(string(out)) != want {
+		t.Fatalf("got %q, want %q", strings.TrimSpace(string(out)), want)
 	}
 }
